@@ -1,8 +1,12 @@
-//! Compact folded span trees and before/after trace diffs for `tracing`.
+//! Compact folded span snapshots and before/after trace diffs for `tracing`.
 //!
-//! [`CompactTreeLayer`] is an opt-in `tracing-subscriber` layer. When a root
-//! span closes, it writes one JSON line holding the whole span tree. Each
-//! child is folded into its parent as it closes, so memory stays bounded:
+//! A *spanshot* is a compact, folded snapshot of a run's spans. Take one
+//! before a fix and one after it, then diff them to see what changed.
+//!
+//! [`CompactTreeLayer`] is the opt-in `tracing-subscriber` layer that records
+//! them. When a root span closes, it writes one JSON line holding the whole
+//! span tree. Each child is folded into its parent as it closes, so memory
+//! stays bounded:
 //!
 //! - A child span stays in full when it is slow, carries an `ERROR`/`WARN`
 //!   event, or has a child that stayed in full.
@@ -16,7 +20,7 @@
 //! removed call paths, call counts, and per-call duration changes.
 //!
 //! The `show`/`diff` reporting CLI lives in [`cli`], and is also available as
-//! a `spantree` binary under the `cli` feature.
+//! a `spanshot` binary under the `cli` feature.
 //!
 //! # Recording
 //!
@@ -28,7 +32,7 @@
 //! # fn main() -> anyhow::Result<()> {
 //! // Installs a registry with the layer, or returns Ok(false) when
 //! // MY_APP_TRACE_FILE is unset.
-//! let recording = tracing_compact_tree::try_init_from_env("MY_APP_TRACE")?;
+//! let recording = spanshot::try_init_from_env("MY_APP_TRACE")?;
 //! # let _ = recording;
 //! # Ok(())
 //! # }
@@ -42,8 +46,8 @@
 //! use tracing_subscriber::util::SubscriberInitExt as _;
 //!
 //! # fn main() -> anyhow::Result<()> {
-//! let compact = match tracing_compact_tree::TraceConfig::from_env_prefix("MY_APP_TRACE")? {
-//!     Some((path, config)) => Some(tracing_compact_tree::CompactTreeLayer::append_to(&path, config)?),
+//! let compact = match spanshot::TraceConfig::from_env_prefix("MY_APP_TRACE")? {
+//!     Some((path, config)) => Some(spanshot::CompactTreeLayer::append_to(&path, config)?),
 //!     None => None,
 //! };
 //! tracing_subscriber::registry()

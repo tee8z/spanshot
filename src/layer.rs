@@ -19,7 +19,7 @@ use crate::fold::{FoldPolicy, NodeBuilder};
 use crate::model::{Mark, MarkLevel, SpanNode, TraceRecord};
 
 /// Environment-variable prefix used when an application does not pick one.
-pub const DEFAULT_ENV_PREFIX: &str = "COMPACT_TREE";
+pub const DEFAULT_ENV_PREFIX: &str = "SPANSHOT";
 
 /// Field name that, when allowlisted, keeps `ERROR`/`WARN` event messages.
 pub const MESSAGE_FIELD: &str = "message";
@@ -27,7 +27,7 @@ pub const MESSAGE_FIELD: &str = "message";
 /// The three environment variable names derived from an application prefix.
 ///
 /// ```
-/// let keys = tracing_compact_tree::EnvKeys::with_prefix("MY_APP_TRACE");
+/// let keys = spanshot::EnvKeys::with_prefix("MY_APP_TRACE");
 /// assert_eq!(keys.file, "MY_APP_TRACE_FILE");
 /// assert_eq!(keys.slow_ms, "MY_APP_TRACE_SLOW_MS");
 /// assert_eq!(keys.plain_fields, "MY_APP_TRACE_PLAIN_FIELDS");
@@ -473,7 +473,7 @@ mod tests {
             EnvKeys::with_prefix("APP_TRACE_"),
             EnvKeys::with_prefix("APP_TRACE")
         );
-        assert_eq!(EnvKeys::default().file, "COMPACT_TREE_FILE");
+        assert_eq!(EnvKeys::default().file, "SPANSHOT_FILE");
     }
 
     #[test]

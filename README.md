@@ -1,19 +1,21 @@
-# tracing-compact-tree
+# spanshot
 
-[![crates.io](https://img.shields.io/crates/v/tracing-compact-tree.svg)](https://crates.io/crates/tracing-compact-tree)
-[![docs.rs](https://docs.rs/tracing-compact-tree/badge.svg)](https://docs.rs/tracing-compact-tree)
-[![CI](https://github.com/tee8z/tracing-compact-tree/actions/workflows/ci.yml/badge.svg)](https://github.com/tee8z/tracing-compact-tree/actions/workflows/ci.yml)
-[![License: MIT OR Apache-2.0](https://img.shields.io/crates/l/tracing-compact-tree.svg)](#license)
+[![crates.io](https://img.shields.io/crates/v/spanshot.svg)](https://crates.io/crates/spanshot)
+[![docs.rs](https://docs.rs/spanshot/badge.svg)](https://docs.rs/spanshot)
+[![CI](https://github.com/tee8z/spanshot/actions/workflows/ci.yml/badge.svg)](https://github.com/tee8z/spanshot/actions/workflows/ci.yml)
+[![License: MIT OR Apache-2.0](https://img.shields.io/crates/l/spanshot.svg)](#license)
 
-A `tracing-subscriber` layer that writes one compact span tree per request, and a diff that compares a run from before a fix with a run from after it.
+A **spanshot** is a compact snapshot of a run’s spans. A `tracing-subscriber` layer writes one
+JSON line per root span. It groups repeated calls and records the shape of field values by default.
+
+Take one spanshot before a fix and one after it. Run `spanshot diff before.jsonl after.jsonl`
+to see which calls changed, where errors disappeared, and how long each path took.
 
 ## The problem it solves
 
 A fix compiles and the tests pass. Did the failing code path actually change, or did this run just avoid it?
 
-Logs do not answer that. They are long, they interleave, and comparing two of them by eye is guesswork. A full tracing backend answers it, but standing one up to debug one bug is a lot of work, and the answer still has to be read off a timeline by hand.
-
-This crate takes a smaller path. Record the run that fails. Apply the fix. Record it again. Then diff the two recordings and read what changed:
+Record the failing run, apply the fix, and repeat the same workload. The diff shows
 
 - the first point where the two call trees stop matching
 - errors that appeared or went away, with the source location of each
@@ -59,7 +61,7 @@ The error is gone from the exact line it came from, and the path that held it go
 
 ```toml
 [dependencies]
-tracing-compact-tree = "0.1"
+spanshot = "0.1"
 ```
 
 ## Add the layer to an existing subscriber
@@ -69,7 +71,7 @@ The layer sits next to whatever you already run — `fmt`, `EnvFilter`, an OTLP 
 ```rust,no_run
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
-use tracing_compact_tree::{CompactTreeLayer, TraceConfig};
+use spanshot::{CompactTreeLayer, TraceConfig};
 
 # fn main() -> anyhow::Result<()> {
 let compact = match TraceConfig::from_env_prefix("MY_APP_TRACE")? {
@@ -92,7 +94,7 @@ If a binary has no subscriber of its own, one call installs a registry holding j
 
 ```rust,no_run
 # fn main() -> anyhow::Result<()> {
-let recording: bool = tracing_compact_tree::try_init_from_env("MY_APP_TRACE")?;
+let recording: bool = spanshot::try_init_from_env("MY_APP_TRACE")?;
 # let _ = recording;
 # Ok(())
 # }
@@ -102,7 +104,7 @@ You can also build a config in code instead of from the environment:
 
 ```rust
 use std::time::Duration;
-use tracing_compact_tree::TraceConfig;
+use spanshot::TraceConfig;
 
 let config = TraceConfig::default()
     .with_slow(Duration::from_millis(5))
@@ -120,13 +122,13 @@ Every variable name comes from a prefix you choose, so two crates in one process
 | `MY_APP_TRACE_SLOW_MS` | Keep spans at least this slow in full. Default `5`. |
 | `MY_APP_TRACE_PLAIN_FIELDS` | Comma-separated field names to record in plain text. Add `message` to keep event messages. |
 
-`TraceConfig::from_env_prefix` and `try_init_from_env` both take the prefix. `EnvKeys::with_prefix` gives the three names if you want to print them in your own `--help`. The default prefix, when you do not pick one, is `COMPACT_TREE`.
+`TraceConfig::from_env_prefix` and `try_init_from_env` both take the prefix. `EnvKeys::with_prefix` gives the three names if you want to print them in your own `--help`. The default prefix, when you do not pick one, is `SPANSHOT`.
 
 ## What gets recorded
 
 The layer records `tracing` spans, so a code path only appears once it is instrumented. Events are recorded only at `ERROR` and `WARN`, and only inside a span.
 
-One JSON line is written per closed root span. Children are folded into their parent as they close, so memory stays bounded no matter how many spans a request opens.
+One JSON line is written per closed root span. Children fold into their parent as they close, so repeated quiet calls can share a single counter.
 
 **Folding rules**
 
@@ -142,17 +144,17 @@ The trace file is created owner-only (`0600` on Unix). Still, do not commit trac
 
 ## The CLI
 
-Both reports are library functions (`cli::run_with_output`), so a host binary can expose them as its own subcommand with `cli::run_as("my-app trace", ..)`. The `cli` feature also builds them as a small standalone binary named `spantree`:
+Both reports are library functions (`cli::run_with_output`), so a host binary can expose them as its own subcommand with `cli::run_as("my-app trace", ..)`. The `cli` feature also builds them as a small standalone binary named `spanshot`:
 
 ```sh
-cargo install tracing-compact-tree --features cli
+cargo install spanshot --features cli
 ```
 
 ```sh
-spantree show before.jsonl --errors
-spantree show before.jsonl --root 3 --json
-spantree diff before.jsonl after.jsonl
-spantree diff before.jsonl after.jsonl --min-delta-ms 5 --json
+spanshot show before.jsonl --errors
+spanshot show before.jsonl --root 3 --json
+spanshot diff before.jsonl after.jsonl
+spanshot diff before.jsonl after.jsonl --min-delta-ms 5 --json
 ```
 
 `show` takes `--root N` to pick one trace, `--errors` to keep only traces containing an error, `--limit N`, and `--json`. `diff` takes `--max N` for the change limit, `--min-delta-ms N` for the duration threshold, and `--json`.

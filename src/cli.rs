@@ -1,7 +1,7 @@
 //! Reporting CLI: `show` renders trace files, `diff` compares two of them.
 //!
 //! [`run_with_output`] is the whole command, so a host binary can expose it as
-//! its own subcommand. The `cli` feature builds it as a `spantree` binary.
+//! its own subcommand. The `cli` feature builds it as a `spanshot` binary.
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -14,7 +14,7 @@ use crate::model::read_traces;
 use crate::render::{render_diff, render_tree};
 
 /// Command name printed in usage text when a host does not supply its own.
-pub const DEFAULT_PROGRAM: &str = "spantree";
+pub const DEFAULT_PROGRAM: &str = "spanshot";
 
 fn usage(program: &str) -> String {
     format!(
@@ -262,8 +262,8 @@ mod tests {
         assert!(json.contains(r#""name":"c""#), "{json}");
 
         assert!(run(&["show", &file, "--root", "2", "--errors"]).is_err());
-        assert!(run(&["show", "--help"]).unwrap().contains("spantree show"));
-        assert!(run(&["diff", "-h"]).unwrap().contains("spantree diff"));
+        assert!(run(&["show", "--help"]).unwrap().contains("spanshot show"));
+        assert!(run(&["diff", "-h"]).unwrap().contains("spanshot diff"));
         assert!(run(&["show", &file, "--root", "0"]).is_err());
         assert!(run(&["show", &file, "--root", "9"]).is_err());
         assert!(run(&["show"]).is_err());
@@ -290,8 +290,8 @@ mod tests {
 
     #[test]
     fn help_and_unknown_subcommands() {
-        assert!(run(&[]).unwrap().contains("spantree show"));
-        assert!(run(&["--help"]).unwrap().contains("spantree diff"));
+        assert!(run(&[]).unwrap().contains("spanshot show"));
+        assert!(run(&["--help"]).unwrap().contains("spanshot diff"));
         assert!(run(&["nope"]).is_err());
 
         let mut out = Vec::new();

@@ -7,8 +7,8 @@
 use std::thread::sleep;
 use std::time::Duration;
 
-use tracing_compact_tree::cli::run_with_output;
-use tracing_compact_tree::{CompactTreeLayer, TraceConfig};
+use spanshot::cli::run_with_output;
+use spanshot::{CompactTreeLayer, TraceConfig};
 use tracing_subscriber::layer::SubscriberExt as _;
 
 /// `slow_render` stands in for the bug: one call path is slow and errors.

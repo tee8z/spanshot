@@ -1,5 +1,5 @@
 {
-  description = "tracing-compact-tree development and mutation testing shells";
+  description = "spanshot development and mutation testing shells";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/c555305170f8bdcc9d420912c04cdf3d6d61d08c";
@@ -35,7 +35,7 @@
               cargo-nextest
             ];
             shellHook = ''
-              echo "tracing-compact-tree dev shell: run 'just check'."
+              echo "spanshot dev shell: run 'just check'."
             '';
           };
         });
