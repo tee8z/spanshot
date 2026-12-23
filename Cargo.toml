@@ -1,13 +1,13 @@
 [package]
-name = "tracing-compact-tree"
+name = "spanshot"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.89"
 license = "MIT OR Apache-2.0"
 description = "Compact folded span trees and before/after trace diffs for tracing-subscriber"
 readme = "README.md"
-repository = "https://github.com/tee8z/tracing-compact-tree"
-documentation = "https://docs.rs/tracing-compact-tree"
+repository = "https://github.com/tee8z/spanshot"
+documentation = "https://docs.rs/spanshot"
 keywords = ["tracing", "observability", "diff", "profiling", "debugging"]
 categories = ["development-tools::debugging", "development-tools::profiling"]
 exclude = [
@@ -22,12 +22,12 @@ all-features = true
 
 [features]
 default = []
-# Build the `spantree` binary for `spantree show|diff` over JSONL trace files.
+# Build the `spanshot` binary for `spanshot show|diff` over JSONL trace files.
 cli = []
 
 [[bin]]
-name = "spantree"
-path = "src/bin/spantree.rs"
+name = "spanshot"
+path = "src/bin/spanshot.rs"
 required-features = ["cli"]
 
 [dependencies]
