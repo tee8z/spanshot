@@ -1,0 +1,46 @@
+[package]
+name = "tracing-compact-tree"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "MIT OR Apache-2.0"
+description = "Compact folded span trees and before/after trace diffs for tracing-subscriber"
+readme = "README.md"
+repository = "https://github.com/tee8z/tracing-compact-tree"
+documentation = "https://docs.rs/tracing-compact-tree"
+keywords = ["tracing", "observability", "diff", "profiling", "debugging"]
+categories = ["development-tools::debugging", "development-tools::profiling"]
+exclude = [
+    ".github/",
+    "flake.nix",
+    "flake.lock",
+    "justfile",
+]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+default = []
+# Build the `spantree` binary for `spantree show|diff` over JSONL trace files.
+cli = []
+
+[[bin]]
+name = "spantree"
+path = "src/bin/spantree.rs"
+required-features = ["cli"]
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0.151"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = [
+    "registry",
+    "std",
+] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+# Doc examples show the layer installed next to a `fmt` + `EnvFilter` stack.
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
