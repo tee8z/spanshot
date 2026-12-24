@@ -12,6 +12,7 @@ keywords = ["tracing", "observability", "diff", "profiling", "debugging"]
 categories = ["development-tools::debugging", "development-tools::profiling"]
 exclude = [
     ".github/",
+    "fuzz/",
     "flake.nix",
     "flake.lock",
     "justfile",
@@ -41,6 +42,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = [
 ] }
 
 [dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
 tempfile = "3.27.0"
 # Doc examples show the layer installed next to a `fmt` + `EnvFilter` stack.
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }

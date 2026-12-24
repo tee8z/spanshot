@@ -1,0 +1,2 @@
+{"v":1,"root":{"name":"r","target":"t","dur_us":0,"children":[{"kind":"folded","name":"x","target":"t","count":18446744073709551615,"errors":18446744073709551615,"total_us":0,"max_us":0},{"kind":"span","name":"x","target":"t","dur_us":0,"marks":[{"level":"error","target":"t","at":"x:1"}]}]}}
+{"v":1,"root":{"name":"r","target":"t","dur_us":1000}}

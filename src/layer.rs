@@ -203,6 +203,17 @@ struct OpenSpan {
     node: NodeBuilder,
 }
 
+impl OpenSpan {
+    fn close(self, metadata: &Metadata<'_>) -> SpanNode {
+        self.node.finish(
+            metadata.name().to_owned(),
+            metadata.target().to_owned(),
+            callsite(metadata),
+            self.started.elapsed(),
+        )
+    }
+}
+
 impl<S> Layer<S> for CompactTreeLayer
 where
     S: Subscriber + for<'a> LookupSpan<'a>,
@@ -263,13 +274,7 @@ where
         let Some(open) = span.extensions_mut().remove::<OpenSpan>() else {
             return;
         };
-        let metadata = span.metadata();
-        let node = open.node.finish(
-            metadata.name().to_owned(),
-            metadata.target().to_owned(),
-            callsite(metadata),
-            open.started.elapsed(),
-        );
+        let node = open.close(span.metadata());
         // The registry keeps a parent open until all its children close, so
         // the parent's builder is still present here.
         if let Some(parent) = span.parent() {
@@ -535,5 +540,60 @@ mod tests {
             let mode = std::fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+    }
+
+    #[test]
+    fn typed_fields_and_event_messages_respect_the_allowlist() {
+        let record = || {
+            let err = io::Error::other("private");
+            let _guard = tracing::info_span!("typed", text = "é🦀", signed = -2_i64,
+                float = 1.5_f64, flag = true, debug = ?vec![3], error = &err as &dyn std::error::Error).entered();
+            tracing::warn!(message = "only this", other = "private", detail = ?vec![4]);
+            tracing::error!(other = "private");
+        };
+        let redacted = capture(never_slow(), record);
+        let plain = capture(
+            never_slow().with_plain_fields([
+                "text", "signed", "float", "flag", "debug", "error", "message",
+            ]),
+            record,
+        );
+        for (key, shape, value) in [
+            ("text", "str(2)", "é🦀"),
+            ("signed", "i64", "-2"),
+            ("float", "f64", "1.5"),
+            ("flag", "bool", "true"),
+            ("debug", "dbg", "[3]"),
+            ("error", "error", "private"),
+        ] {
+            assert_eq!(redacted[0].root.fields[key], shape);
+            assert_eq!(plain[0].root.fields[key], value);
+        }
+        assert_eq!(redacted[0].root.marks[0].message, None);
+        assert_eq!(plain[0].root.marks[0].message.as_deref(), Some("only this"));
+        assert_eq!(plain[0].root.marks[1].message.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn children_closing_on_workers_finish_before_the_root_is_emitted() {
+        let records = capture(never_slow(), || {
+            let root = tracing::info_span!("root");
+            let children: Vec<_> = (0..4)
+                .map(|_| tracing::info_span!(parent: &root, "worker"))
+                .collect();
+            drop(root);
+            // The registry releases the parent through the closing thread's
+            // default dispatcher. Scoped subscribers aren't inherited.
+            let dispatch = tracing::dispatcher::get_default(Clone::clone);
+            std::thread::scope(|scope| {
+                for child in children {
+                    scope.spawn(|| tracing::dispatcher::with_default(&dispatch, || drop(child)));
+                }
+            });
+        });
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].root.name, "root");
+        assert_eq!(records[0].root.children.len(), 1);
+        assert_eq!(records[0].root.children[0].calls(), 4);
     }
 }

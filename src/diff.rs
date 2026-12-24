@@ -1,5 +1,6 @@
 //! Compare traces captured before and after a change.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
@@ -44,38 +45,33 @@ impl PathStats {
     }
 }
 
-type Profile = BTreeMap<String, PathStats>;
+// Names may be empty or contain PATH_SEP. Join only for display.
+type Profile<'a> = BTreeMap<Vec<&'a str>, PathStats>;
 
-fn join(prefix: &str, name: &str) -> String {
-    if prefix.is_empty() {
-        name.to_owned()
-    } else {
-        format!("{prefix}{PATH_SEP}{name}")
-    }
-}
-
-fn profile(records: &[TraceRecord]) -> Profile {
+fn profile(records: &[TraceRecord]) -> Profile<'_> {
     let mut profile = Profile::new();
     for record in records {
-        walk(&record.root, "", &mut profile);
+        walk(&record.root, &mut Vec::new(), &mut profile);
     }
     profile
 }
 
-fn walk(node: &SpanNode, prefix: &str, profile: &mut Profile) {
-    let path = join(prefix, &node.name);
+fn walk<'a>(node: &'a SpanNode, path: &mut Vec<&'a str>, profile: &mut Profile<'a>) {
+    path.push(&node.name);
     let stats = profile.entry(path.clone()).or_default();
     stats.calls = stats.calls.saturating_add(1);
     stats.total_us = stats.total_us.saturating_add(node.dur_us);
     for mark in node.marks.iter().filter(|m| m.level == MarkLevel::Error) {
-        stats.errors += 1;
+        stats.errors = stats.errors.saturating_add(1);
         stats.error_sites.insert(mark.at.clone());
     }
     for child in &node.children {
         match child {
-            Child::Span(span) => walk(span, &path, profile),
+            Child::Span(span) => walk(span, path, profile),
             Child::Folded(group) => {
-                let stats = profile.entry(join(&path, &group.name)).or_default();
+                path.push(&group.name);
+                let stats = profile.entry(path.clone()).or_default();
+                path.pop();
                 stats.calls = stats.calls.saturating_add(group.count);
                 stats.errors = stats.errors.saturating_add(group.errors);
                 stats.total_us = stats.total_us.saturating_add(group.total_us);
@@ -83,6 +79,7 @@ fn walk(node: &SpanNode, prefix: &str, profile: &mut Profile) {
             }
         }
     }
+    path.pop();
 }
 
 /// Result of [`diff_traces`].
@@ -167,9 +164,9 @@ pub struct ErrorChange {
 impl ErrorChange {
     fn line(&self) -> String {
         let sign = match self.after.cmp(&self.before) {
-            std::cmp::Ordering::Greater => '+',
-            std::cmp::Ordering::Equal => '~',
-            std::cmp::Ordering::Less => '-',
+            Ordering::Greater => '+',
+            Ordering::Equal => '~',
+            Ordering::Less => '-',
         };
         let mut line = format!(
             "{sign} error  {}: {} -> {}",
@@ -213,10 +210,10 @@ pub struct DurationChange {
 
 impl DurationChange {
     fn line(&self) -> String {
-        let word = if self.after_mean_us > self.before_mean_us {
-            "slower"
-        } else {
-            "faster"
+        let word = match self.after_mean_us.cmp(&self.before_mean_us) {
+            Ordering::Greater => "slower",
+            Ordering::Equal => "unchanged",
+            Ordering::Less => "faster",
         };
         format!(
             "~ {word} {}: {} -> {} per call",
@@ -240,10 +237,10 @@ pub fn diff_traces(
 
     for (path, old) in &before_profile {
         match after_profile.get(path) {
-            Some(new) => compare_path(path, old, new, options, &mut changes),
+            Some(new) => compare_path(&path.join(PATH_SEP), old, new, options, &mut changes),
             None => match one_sided(path, &after_profile) {
                 OneSided::Report => changes.push(Change::Removed(PathChange {
-                    path: path.clone(),
+                    path: path.join(PATH_SEP),
                     calls: old.calls,
                 })),
                 OneSided::HiddenByFolding => hidden_by_folding += 1,
@@ -257,7 +254,7 @@ pub fn diff_traces(
         }
         match one_sided(path, &before_profile) {
             OneSided::Report => changes.push(Change::Added(PathChange {
-                path: path.clone(),
+                path: path.join(PATH_SEP),
                 calls: new.calls,
             })),
             OneSided::HiddenByFolding => hidden_by_folding += 1,
@@ -310,7 +307,7 @@ fn compare_path(
     let (low, high) = (before_mean.min(after_mean), before_mean.max(after_mean));
     let delta_ok = high > low && high - low >= options.min_delta_us;
     #[allow(clippy::cast_precision_loss)]
-    let ratio_ok = low == 0 || high as f64 / low as f64 >= options.min_ratio;
+    let ratio_ok = low == 0 || (high as f64 / low as f64) >= options.min_ratio;
     if delta_ok && ratio_ok {
         changes.push(Change::Duration(DurationChange {
             path: path.to_owned(),
@@ -328,18 +325,18 @@ enum OneSided {
     UnderChangedParent,
 }
 
-fn one_sided(path: &str, other: &Profile) -> OneSided {
-    let mut ancestor = path;
-    let mut is_parent = true;
-    while let Some(split) = ancestor.rfind(PATH_SEP) {
-        ancestor = &ancestor[..split];
-        match other.get(ancestor) {
-            Some(stats) if stats.folded => return OneSided::HiddenByFolding,
-            Some(_) => {}
-            None if is_parent => return OneSided::UnderChangedParent,
-            None => {}
+fn one_sided(path: &[&str], other: &Profile<'_>) -> OneSided {
+    let parent = &path[..path.len() - 1];
+    if !parent.is_empty() && !other.contains_key(parent) {
+        return OneSided::UnderChangedParent;
+    }
+    for depth in 1..=parent.len() {
+        if other
+            .get(&parent[..depth])
+            .is_some_and(|stats| stats.folded)
+        {
+            return OneSided::HiddenByFolding;
         }
-        is_parent = false;
     }
     OneSided::Report
 }
@@ -377,11 +374,7 @@ fn describe(child: &Child) -> String {
 /// A slot that is kept in one run and folded in the other still matches when
 /// neither holds an error, because that difference is only timing.
 fn slot_key(child: &Child) -> (&str, u64, bool) {
-    let has_error = match child {
-        Child::Span(span) => span.has_error(),
-        Child::Folded(group) => group.errors > 0,
-    };
-    (child.name(), child.calls(), has_error)
+    (child.name(), child.calls(), child.has_error())
 }
 
 fn diverge_children(old: &SpanNode, new: &SpanNode, path: &str) -> Option<Divergence> {
@@ -404,7 +397,7 @@ fn diverge_children(old: &SpanNode, new: &SpanNode, path: &str) -> Option<Diverg
             });
         }
         if let (Some(Child::Span(a)), Some(Child::Span(b))) = (a, b) {
-            if let Some(found) = diverge_children(a, b, &join(path, &a.name)) {
+            if let Some(found) = diverge_children(a, b, &format!("{path}{PATH_SEP}{}", a.name)) {
                 return Some(found);
             }
         }
@@ -532,6 +525,10 @@ mod tests {
         let diff = diff_traces(&before, &after, DiffOptions::default());
         let lines: Vec<String> = diff.changes.iter().map(Change::line).collect();
         assert_eq!(lines, ["+ path   r > new (×1)", "- path   r > old (×1)"]);
+        assert_eq!(
+            diff.first_divergence.unwrap().before.as_deref(),
+            Some("old")
+        );
     }
 
     #[test]
@@ -548,6 +545,10 @@ mod tests {
         ))];
         let diff = diff_traces(&before, &after, DiffOptions::default());
         assert_eq!(diff.hidden_by_folding, 1);
+        let reversed = diff_traces(&after, &before, DiffOptions::default());
+        assert_eq!(reversed.hidden_by_folding, 1);
+        assert!(reversed.changes.is_empty());
+        assert!(crate::render::render_diff(&reversed, 5).contains("1 path(s) hidden"));
         assert!(
             diff.changes.iter().all(|c| !matches!(c, Change::Added(_))),
             "{:?}",
@@ -576,6 +577,17 @@ mod tests {
                 after: Some("q ×4".into()),
             }
         );
+    }
+
+    #[test]
+    fn new_errors_come_before_resolutions_and_path_changes() {
+        let a = node("a", 1, vec![]);
+        let z = node("z", 1, vec![]);
+        let before = [rec(errored(a.clone(), "old")), rec(z.clone())];
+        let after = [rec(a), rec(errored(z, "new")), rec(node("b", 1, vec![]))];
+        let diff = diff_traces(&before, &after, DiffOptions::default());
+        let paths: Vec<_> = diff.changes.iter().map(Change::path).collect();
+        assert_eq!(paths, ["z", "a", "b"]);
     }
 
     #[test]
@@ -635,6 +647,71 @@ mod tests {
         assert_eq!(
             diff_traces(&[], &[], DiffOptions::default()).first_divergence,
             None
+        );
+    }
+
+    #[test]
+    fn literal_separator_and_empty_root_are_distinct_from_nested_paths() {
+        for parent in ["", "r"] {
+            let literal = format!("{parent} > x");
+            let before = [rec(node(parent, 0, vec![folded("x", 1, 0)]))];
+            let after = [before[0].clone(), rec(node(&literal, 0, vec![]))];
+            let diff = diff_traces(&before, &after, DiffOptions::default());
+            assert_eq!(
+                diff.changes,
+                [Change::Added(PathChange {
+                    path: literal,
+                    calls: 1
+                })]
+            );
+        }
+    }
+
+    #[test]
+    fn duration_lines_describe_the_direction_even_for_manually_constructed_changes() {
+        for (after_mean_us, description) in [(99, "faster"), (100, "unchanged"), (101, "slower")] {
+            let change = Change::Duration(DurationChange {
+                path: "query".into(),
+                before_mean_us: 100,
+                after_mean_us,
+            });
+            assert_eq!(
+                change.line(),
+                format!("~ {description} query: 100us -> {after_mean_us}us per call")
+            );
+        }
+    }
+
+    #[test]
+    fn duration_requires_both_thresholds_and_accepts_equality() {
+        for (a, b, changed) in [
+            (2000, 3000, true),
+            (3000, 2000, true),
+            (2001, 3001, false),
+            (1, 1000, false),
+            (0, 1000, true),
+        ] {
+            let trace = |us| [rec(node("r", us, vec![]))];
+            let diff = diff_traces(&trace(a), &trace(b), DiffOptions::default());
+            assert_eq!(!diff.is_empty(), changed, "{a} -> {b}");
+        }
+    }
+
+    #[test]
+    fn nested_divergence_reports_the_first_missing_slot() {
+        let tree = |children| [rec(node("r", 1, vec![Child::Span(node("a", 2, children))]))];
+        let diff = diff_traces(
+            &tree(vec![]),
+            &tree(vec![folded("b", 3, 6)]),
+            DiffOptions::default(),
+        );
+        assert_eq!(
+            diff.first_divergence,
+            Some(Divergence {
+                path: "r > a".into(),
+                before: None,
+                after: Some("b ×3".into()),
+            })
         );
     }
 }

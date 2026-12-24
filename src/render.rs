@@ -197,6 +197,7 @@ mod tests {
         );
 
         let changed = diff_traces(&trace, &[], DiffOptions::default());
+        assert!(!render_diff(&changed, 1).contains("more change(s)"));
         let text = render_diff(&changed, 0);
         assert!(
             text.contains("first divergence under (roots): before handle, after (nothing)"),

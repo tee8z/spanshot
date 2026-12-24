@@ -130,6 +130,8 @@ The layer records `tracing` spans, so a code path only appears once it is instru
 
 One JSON line is written per closed root span. Children fold into their parent as they close, so repeated quiet calls can share a single counter.
 
+If you use a thread-local subscriber, pass its dispatcher to worker threads with `tracing::dispatcher::with_default`. The registry uses the closing thread's dispatcher to release the parent when the last child closes. A global subscriber already covers all threads.
+
 **Folding rules**
 
 - A span stays in full when it is slow, when it has an `ERROR` or `WARN` event, or when it kept a child in full.
@@ -184,10 +186,19 @@ Small futures are fine either way.
 
 ```sh
 just check     # fmt, clippy -D warnings, rustdoc -D warnings, tests
+just flake     # repeat unit and integration tests 20 times with fresh seeds
+nix develop .#fuzz --command just fuzz  # 10,000 JSONL inputs
 just mutants   # mutation testing
 ```
 
-`nix develop` provides a shell with the pinned toolchain.
+`nix develop` provides a shell with the pinned toolchain. The property tests in
+`just check` verify folding totals, JSONL round trips, and duration thresholds.
+Set `PROPTEST_RNG_SEED` to a fixed integer to repeat a run.
+
+The fuzz target parses arbitrary bytes and checks that valid records round-trip,
+render, and compare equal to themselves. It starts with `tests/seeds/` and keeps
+generated cases in `fuzz/corpus/jsonl/`. To replay a failure in the fuzz shell,
+run `cargo fuzz run jsonl <artifact-path>`.
 
 ## License
 

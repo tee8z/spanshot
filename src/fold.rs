@@ -64,29 +64,38 @@ impl NodeBuilder {
             return;
         }
         let key = (child.target.clone(), child.name.clone());
-        match self.groups.get(&key) {
-            Some(&index) => {
-                if let Child::Folded(group) = &mut self.children[index] {
-                    group.count = group.count.saturating_add(1);
-                    group.errors = group.errors.saturating_add(u64::from(has_error));
-                    group.total_us = group.total_us.saturating_add(child.dur_us);
-                    group.max_us = group.max_us.max(child.dur_us);
-                }
-            }
-            None => {
-                self.groups.insert(key, self.children.len());
-                self.children.push(Child::Folded(FoldedGroup {
-                    name: child.name,
-                    target: child.target,
-                    count: 1,
-                    total_us: child.dur_us,
-                    max_us: child.dur_us,
-                    errors: u64::from(has_error),
-                }));
-            }
+        if let Some(&index) = self.groups.get(&key) {
+            let Child::Folded(group) = &mut self.children[index] else {
+                unreachable!("only folded slots are indexed")
+            };
+            group.add_call(child.dur_us, has_error);
+            return;
         }
+        self.groups.insert(key, self.children.len());
+        self.children.push(Child::Folded(FoldedGroup {
+            name: child.name,
+            target: child.target,
+            count: 1,
+            total_us: child.dur_us,
+            max_us: child.dur_us,
+            errors: u64::from(has_error),
+        }));
     }
 
+    /// Close this span. Only a finished span can be absorbed by a parent.
+    ///
+    /// ```compile_fail,E0308
+    /// use spanshot::fold::{FoldPolicy, NodeBuilder};
+    /// NodeBuilder::default().absorb(NodeBuilder::default(), &FoldPolicy::default());
+    /// ```
+    ///
+    /// ```compile_fail,E0382
+    /// use spanshot::fold::NodeBuilder;
+    /// use std::time::Duration;
+    /// let open = NodeBuilder::default();
+    /// let closed = open.finish("job".into(), "app".into(), None, Duration::ZERO);
+    /// open.finish("again".into(), "app".into(), None, Duration::ZERO);
+    /// ```
     pub fn finish(
         self,
         name: String,
@@ -103,6 +112,15 @@ impl NodeBuilder {
             marks: self.marks,
             children: self.children,
         }
+    }
+}
+
+impl FoldedGroup {
+    fn add_call(&mut self, duration: u64, has_error: bool) {
+        self.count = self.count.saturating_add(1);
+        self.errors = self.errors.saturating_add(u64::from(has_error));
+        self.total_us = self.total_us.saturating_add(duration);
+        self.max_us = self.max_us.max(duration);
     }
 }
 
