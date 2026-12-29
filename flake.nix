@@ -11,7 +11,8 @@
 
   outputs = { nixpkgs, rust-overlay, ... }:
     let
-      systems = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
+      # The pinned Nixpkgs no longer supports Intel macOS.
+      systems = [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ];
       forSystems = nixpkgs.lib.genAttrs systems;
       packagesFor = system: import nixpkgs {
         inherit system;
@@ -25,6 +26,14 @@
             extensions = [ "clippy" "rustfmt" "rust-src" ];
           };
         in {
+          fuzz = pkgs.mkShell {
+            packages = [
+              pkgs.rust-bin.nightly."2026-09-20".minimal
+              pkgs.cargo-fuzz
+              pkgs.stdenv.cc
+              pkgs.just
+            ];
+          };
           default = pkgs.mkShell {
             packages = with pkgs; [
               rust

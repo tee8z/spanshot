@@ -53,13 +53,9 @@ impl SpanNode {
             .count() as u64
     }
 
-    /// True when this span or any kept descendant holds an `ERROR` mark.
+    /// True when this span or any descendant, including a folded call, has an error.
     pub fn has_error(&self) -> bool {
-        self.error_count() > 0
-            || self.children.iter().any(|child| match child {
-                Child::Span(span) => span.has_error(),
-                Child::Folded(group) => group.errors > 0,
-            })
+        self.error_count() > 0 || self.children.iter().any(Child::has_error)
     }
 }
 
@@ -72,6 +68,13 @@ pub enum Child {
 }
 
 impl Child {
+    pub fn has_error(&self) -> bool {
+        match self {
+            Self::Span(span) => span.has_error(),
+            Self::Folded(group) => group.errors > 0,
+        }
+    }
+
     pub fn name(&self) -> &str {
         match self {
             Self::Span(span) => &span.name,
@@ -207,6 +210,7 @@ mod tests {
         root.children.push(Child::Span(inner));
         let line = serde_json::to_string(&TraceRecord::new(root.clone())).unwrap();
         assert!(line.contains(r#""kind":"folded""#), "{line}");
+        assert!(!line.contains(r#""errors":"#), "{line}");
         let parsed = parse_traces(format!("{line}\n\n").as_bytes()).unwrap();
         assert_eq!(parsed, vec![TraceRecord::new(root)]);
         assert!(parsed[0].root.has_error());

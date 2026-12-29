@@ -5,6 +5,7 @@
 
 use std::ffi::OsString;
 use std::io::Write;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use anyhow::{bail, Context, Result};
@@ -59,15 +60,37 @@ pub fn run_as(program: &str, args: &[String], out: &mut impl Write) -> Result<()
     Ok(())
 }
 
+enum Selection {
+    All,
+    Errors,
+    Root(NonZeroUsize),
+}
+
+impl Selection {
+    fn with(self, next: Self) -> Result<Self> {
+        match (self, next) {
+            (Self::Errors, Self::Root(_)) | (Self::Root(_), Self::Errors) => {
+                bail!("--root and --errors cannot be combined")
+            }
+            (_, selection) => Ok(selection),
+        }
+    }
+}
+
 fn run_show(args: &[String], usage: &str, out: &mut impl Write) -> Result<()> {
-    let mut parser = Args::new(args);
+    let mut parser = args.iter().map(String::as_str);
     let mut file = None;
-    let (mut root, mut errors_only, mut limit, mut json) = (None, false, DEFAULT_SHOW_LIMIT, false);
+    let mut selection = Selection::All;
+    let (mut limit, mut json) = (DEFAULT_SHOW_LIMIT, false);
     while let Some(arg) = parser.next() {
         match arg {
-            "--root" => root = Some(parser.number("--root")?),
-            "--errors" => errors_only = true,
-            "--limit" => limit = parser.number("--limit")?,
+            "--root" => {
+                let number =
+                    NonZeroUsize::new(number(arg, parser.next())?).context("--root is 1-based")?;
+                selection = selection.with(Selection::Root(number))?;
+            }
+            "--errors" => selection = selection.with(Selection::Errors)?,
+            "--limit" => limit = number(arg, parser.next())?,
             "--json" => json = true,
             "--help" | "-h" => {
                 writeln!(out, "{usage}")?;
@@ -81,20 +104,19 @@ fn run_show(args: &[String], usage: &str, out: &mut impl Write) -> Result<()> {
     let file = file.with_context(|| format!("missing trace FILE\n{usage}"))?;
     let records = read_traces(&file)?;
 
-    let selected: Vec<(usize, _)> = match root {
-        Some(_) if errors_only => bail!("--root and --errors cannot be combined"),
-        Some(0) => bail!("--root is 1-based"),
-        Some(n) => {
+    let selected: Vec<(usize, _)> = match selection {
+        Selection::Root(number) => {
+            let n = number.get();
             let record = records
                 .get(n - 1)
                 .with_context(|| format!("--root {n}: file has {} trace(s)", records.len()))?;
             vec![(n, record)]
         }
-        None => records
+        Selection::All | Selection::Errors => records
             .iter()
             .enumerate()
             .map(|(index, record)| (index + 1, record))
-            .filter(|(_, record)| !errors_only || record.root.has_error())
+            .filter(|(_, record)| matches!(selection, Selection::All) || record.root.has_error())
             .collect(),
     };
 
@@ -125,15 +147,15 @@ fn run_show(args: &[String], usage: &str, out: &mut impl Write) -> Result<()> {
 }
 
 fn run_diff(args: &[String], usage: &str, out: &mut impl Write) -> Result<()> {
-    let mut parser = Args::new(args);
+    let mut parser = args.iter().map(String::as_str);
     let mut files = Vec::new();
     let mut options = DiffOptions::default();
     let (mut max_changes, mut json) = (DEFAULT_MAX_CHANGES, false);
     while let Some(arg) = parser.next() {
         match arg {
-            "--max" => max_changes = parser.number("--max")?,
+            "--max" => max_changes = number(arg, parser.next())?,
             "--min-delta-ms" => {
-                let millis: u64 = parser.number("--min-delta-ms")?;
+                let millis: u64 = number(arg, parser.next())?;
                 options.min_delta_us = millis.saturating_mul(1_000);
             }
             "--json" => json = true,
@@ -157,30 +179,11 @@ fn run_diff(args: &[String], usage: &str, out: &mut impl Write) -> Result<()> {
     Ok(())
 }
 
-struct Args<'a> {
-    args: &'a [String],
-    index: usize,
-}
-
-impl<'a> Args<'a> {
-    fn new(args: &'a [String]) -> Self {
-        Self { args, index: 0 }
-    }
-
-    fn next(&mut self) -> Option<&'a str> {
-        let arg = self.args.get(self.index)?;
-        self.index += 1;
-        Some(arg)
-    }
-
-    fn number<T: std::str::FromStr>(&mut self, flag: &str) -> Result<T> {
-        let value = self
-            .next()
-            .with_context(|| format!("{flag} needs a value"))?;
-        value
-            .parse()
-            .map_err(|_| anyhow::anyhow!("{flag} must be a whole number, got '{value}'"))
-    }
+fn number<T: std::str::FromStr>(flag: &str, value: Option<&str>) -> Result<T> {
+    let value = value.with_context(|| format!("{flag} needs a value"))?;
+    value
+        .parse()
+        .map_err(|_| anyhow::anyhow!("{flag} must be a whole number, got '{value}'"))
 }
 
 #[cfg(test)]
@@ -251,6 +254,10 @@ mod tests {
         );
         assert!(!errors.contains("#1 a"), "{errors}");
 
+        let all = run(&["show", &file, "--limit", "3"]).unwrap();
+        assert!(all.contains("#3 c 100us"), "{all}");
+        assert!(!all.contains("more"), "{all}");
+
         let limited = run(&["show", &file, "--limit", "1"]).unwrap();
         assert!(
             limited.contains("#1 a") && limited.contains("... 2 more"),
@@ -267,7 +274,18 @@ mod tests {
         assert!(run(&["show", &file, "--root", "0"]).is_err());
         assert!(run(&["show", &file, "--root", "9"]).is_err());
         assert!(run(&["show"]).is_err());
-        assert!(run(&["show", &file, "--bogus"]).is_err());
+        for command in ["show", "diff"] {
+            let err = run(&[command, &file, "--bogus"]).unwrap_err();
+            assert!(
+                err.to_string().starts_with("unknown flag '--bogus'"),
+                "{err}"
+            );
+        }
+        let err = run(&["show", &file, "second"]).unwrap_err();
+        assert!(
+            err.to_string().starts_with("unexpected argument 'second'"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -299,5 +317,43 @@ mod tests {
         assert!(String::from_utf8(out)
             .unwrap()
             .contains("my-app trace show"));
+    }
+
+    #[test]
+    fn invalid_selection_fails_before_opening_the_file() {
+        for args in [
+            vec!["show", "missing", "--errors", "--root", "1"],
+            vec!["show", "missing", "--root", "1", "--errors"],
+        ] {
+            assert_eq!(
+                run(&args).unwrap_err().to_string(),
+                "--root and --errors cannot be combined"
+            );
+        }
+        assert_eq!(
+            run(&["show", "missing", "--root", "0"])
+                .unwrap_err()
+                .to_string(),
+            "--root is 1-based"
+        );
+        assert!(run(&["show", "--limit"])
+            .unwrap_err()
+            .to_string()
+            .contains("needs a value"));
+    }
+
+    #[test]
+    fn diff_converts_milliseconds_and_limits_text_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut record = root("a", false, 1);
+        let before = write_trace(dir.path(), "before", &[record.clone()]);
+        record.root.dur_us += 2000;
+        let after = write_trace(dir.path(), "after", &[record]);
+        let diff = |ms| run(&["diff", &before, &after, "--min-delta-ms", ms]).unwrap();
+        assert!(diff("2").contains("~ slower a:"));
+        assert!(diff("3").contains("no differences"));
+        assert!(run(&["diff", &before, &after, "--max", "0"])
+            .unwrap()
+            .contains("... 1 more"));
     }
 }
