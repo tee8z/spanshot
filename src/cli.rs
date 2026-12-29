@@ -1,4 +1,5 @@
-//! Reporting CLI: `show` renders trace files, `diff` compares two of them.
+//! Reporting CLI: `show` renders trace files, `diff` compares two of them,
+//! and `view` opens or exports an interactive HTML viewer.
 //!
 //! [`run_with_output`] is the whole command, so a host binary can expose it as
 //! its own subcommand. The `cli` feature builds it as a `spanshot` binary.
@@ -13,6 +14,9 @@ use anyhow::{bail, Context, Result};
 use crate::diff::{diff_traces, DiffOptions};
 use crate::model::read_traces;
 use crate::render::{render_diff, render_tree};
+use crate::view::{
+    render_diff_html_with_labels, render_trace_html, serve_loopback, write_html_file,
+};
 
 /// Command name printed in usage text when a host does not supply its own.
 pub const DEFAULT_PROGRAM: &str = "spanshot";
@@ -22,6 +26,7 @@ fn usage(program: &str) -> String {
         "usage:
   {program} show FILE [--root N] [--errors] [--limit N] [--json]
   {program} diff BEFORE AFTER [--max N] [--min-delta-ms N] [--json]
+  {program} view FILE [AFTER] [--output FILE.html] [--port N] [--min-delta-ms N]
 
 Capture a trace by running a binary that installs CompactTreeLayer with
 <PREFIX>_FILE=path.jsonl (optional: <PREFIX>_SLOW_MS,
@@ -55,6 +60,7 @@ pub fn run_as(program: &str, args: &[String], out: &mut impl Write) -> Result<()
         None | Some("--help" | "-h" | "help") => writeln!(out, "{usage}")?,
         Some("show") => run_show(&args[1..], &usage, out)?,
         Some("diff") => run_diff(&args[1..], &usage, out)?,
+        Some("view") => run_view(&args[1..], &usage, out)?,
         Some(other) => bail!("unknown subcommand '{other}'\n{usage}"),
     }
     Ok(())
@@ -177,6 +183,97 @@ fn run_diff(args: &[String], usage: &str, out: &mut impl Write) -> Result<()> {
         write!(out, "{}", render_diff(&diff, max_changes))?;
     }
     Ok(())
+}
+
+fn run_view(args: &[String], usage: &str, out: &mut impl Write) -> Result<()> {
+    let mut parser = args.iter().map(String::as_str);
+    let mut files = Vec::new();
+    let mut output: Option<PathBuf> = None;
+    let mut port: Option<u16> = None;
+    let mut min_delta_set = false;
+    let mut options = DiffOptions::default();
+    while let Some(arg) = parser.next() {
+        match arg {
+            "--output" | "-o" => {
+                let value = parser
+                    .next()
+                    .filter(|v| !v.is_empty() && !v.starts_with('-'))
+                    .with_context(|| format!("{arg} needs a file path"))?;
+                output = Some(PathBuf::from(value));
+            }
+            "--port" => port = Some(number(arg, parser.next())?),
+            "--min-delta-ms" => {
+                let millis: u64 = number(arg, parser.next())?;
+                options.min_delta_us = millis.saturating_mul(1_000);
+                min_delta_set = true;
+            }
+            "--help" | "-h" => {
+                writeln!(out, "{usage}")?;
+                return Ok(());
+            }
+            flag if flag.starts_with('-') => bail!("unknown flag '{flag}'\n{usage}"),
+            path => files.push(PathBuf::from(path)),
+        }
+    }
+    if output.is_some() && port.is_some() {
+        bail!("--output and --port cannot be combined");
+    }
+    if files.len() == 1 && min_delta_set {
+        bail!("--min-delta-ms requires BEFORE and AFTER files");
+    }
+    if let Some(ref out_path) = output {
+        let out_canon = std::fs::canonicalize(out_path).ok();
+        for input in &files {
+            if input == out_path
+                || out_canon
+                    .as_ref()
+                    .is_some_and(|oc| std::fs::canonicalize(input).ok().as_ref() == Some(oc))
+            {
+                bail!("--output cannot overwrite input trace {}", input.display());
+            }
+        }
+    }
+    let html = match files.as_slice() {
+        [single] => {
+            let label = single
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| single.display().to_string());
+            let records = read_traces(single)?;
+            render_trace_html(&records, &label)?
+        }
+        [before, after] => {
+            let before_label = before
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| before.display().to_string());
+            let after_label = after
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| after.display().to_string());
+            let before_records = read_traces(before)?;
+            let after_records = read_traces(after)?;
+            let diff = diff_traces(&before_records, &after_records, options);
+            let title = format!("{before_label} vs {after_label}");
+            render_diff_html_with_labels(
+                &before_records,
+                &after_records,
+                &diff,
+                &title,
+                &before_label,
+                &after_label,
+            )?
+        }
+        [] => bail!("view needs FILE or BEFORE AFTER\n{usage}"),
+        _ => bail!("view accepts at most BEFORE and AFTER files\n{usage}"),
+    };
+
+    if let Some(path) = output {
+        write_html_file(&path, &html)?;
+        writeln!(out, "{}", path.display())?;
+        return Ok(());
+    }
+    serve_loopback(&html, port.unwrap_or(0), out)
 }
 
 fn number<T: std::str::FromStr>(flag: &str, value: Option<&str>) -> Result<T> {
@@ -355,5 +452,66 @@ mod tests {
         assert!(run(&["diff", &before, &after, "--max", "0"])
             .unwrap()
             .contains("... 1 more"));
+    }
+
+    #[test]
+    fn view_writes_single_and_diff_html_and_rejects_bad_flags() {
+        let dir = tempfile::tempdir().unwrap();
+        let before = write_trace(dir.path(), "before.jsonl", &[root("a", true, 2)]);
+        let after = write_trace(dir.path(), "after.jsonl", &[root("a", false, 5)]);
+        let single_out = dir.path().join("single.html");
+        let diff_out = dir.path().join("diff.html");
+
+        let printed = run(&["view", &before, "--output", &single_out.to_string_lossy()]).unwrap();
+        assert!(printed.contains("single.html"), "{printed}");
+        let single_html = std::fs::read_to_string(&single_out).unwrap();
+        assert!(single_html.contains(r#""mode":"single""#));
+        assert!(single_html.contains("before.jsonl"));
+
+        let printed_diff = run(&[
+            "view",
+            &before,
+            &after,
+            "-o",
+            &diff_out.to_string_lossy(),
+            "--min-delta-ms",
+            "0",
+        ])
+        .unwrap();
+        assert!(printed_diff.contains("diff.html"), "{printed_diff}");
+        let diff_html = std::fs::read_to_string(&diff_out).unwrap();
+        assert!(diff_html.contains(r#""mode":"diff""#));
+        assert!(diff_html.contains(r#""kind":"errors""#));
+
+        assert!(run(&["view", "--help"]).unwrap().contains("spanshot view"));
+        assert!(run(&["view"]).is_err());
+        assert!(run(&["view", &before, &after, &before]).is_err());
+        assert_eq!(
+            run(&["view", "missing", "--output", "x.html", "--port", "4747"])
+                .unwrap_err()
+                .to_string(),
+            "--output and --port cannot be combined"
+        );
+        assert!(run(&["view", &before, "--output", "--port"])
+            .unwrap_err()
+            .to_string()
+            .contains("--output needs a file path"));
+        assert_eq!(
+            run(&[
+                "view",
+                &before,
+                "--output",
+                &single_out.to_string_lossy(),
+                "--min-delta-ms",
+                "5"
+            ])
+            .unwrap_err()
+            .to_string(),
+            "--min-delta-ms requires BEFORE and AFTER files"
+        );
+        assert!(run(&["view", &before, "--output", &before])
+            .unwrap_err()
+            .to_string()
+            .contains("cannot overwrite input trace"));
     }
 }

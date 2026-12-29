@@ -1,9 +1,9 @@
 //! Compare traces captured before and after a change.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::model::{Child, MarkLevel, SpanNode, TraceRecord};
 use crate::render::fmt_us;
@@ -83,11 +83,11 @@ fn walk<'a>(node: &'a SpanNode, path: &mut Vec<&'a str>, profile: &mut Profile<'
 }
 
 /// Result of [`diff_traces`].
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TraceDiff {
     pub before_traces: usize,
     pub after_traces: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_divergence: Option<Divergence>,
     pub changes: Vec<Change>,
     /// Paths present on one side only because the other side folded them.
@@ -101,7 +101,7 @@ impl TraceDiff {
 }
 
 /// First point where matching root trees differ.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Divergence {
     pub path: String,
     pub before: Option<String>,
@@ -109,7 +109,7 @@ pub struct Divergence {
 }
 
 /// One reported difference. Variants are ordered by importance.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Change {
     Errors(ErrorChange),
@@ -152,7 +152,7 @@ impl Change {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ErrorChange {
     pub path: String,
     pub before: u64,
@@ -182,13 +182,13 @@ impl ErrorChange {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PathChange {
     pub path: String,
     pub calls: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CountChange {
     pub path: String,
     pub before: u64,
@@ -201,7 +201,7 @@ impl CountChange {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DurationChange {
     pub path: String,
     pub before_mean_us: u64,
@@ -230,19 +230,47 @@ pub fn diff_traces(
     after: &[TraceRecord],
     options: DiffOptions,
 ) -> TraceDiff {
+    let (mut entries, hidden_by_folding) = diff_entries(before, after, options);
+    entries.sort_by(|(a, _), (b, _)| a.rank().cmp(&b.rank()).then_with(|| a.path().cmp(b.path())));
+    let changes = entries.into_iter().map(|(change, _)| change).collect();
+
+    TraceDiff {
+        before_traces: before.len(),
+        after_traces: after.len(),
+        first_divergence: first_divergence(before, after),
+        changes,
+        hidden_by_folding,
+    }
+}
+
+fn diff_entries(
+    before: &[TraceRecord],
+    after: &[TraceRecord],
+    options: DiffOptions,
+) -> (Vec<(Change, Vec<String>)>, usize) {
     let before_profile = profile(before);
     let after_profile = profile(after);
-    let mut changes = Vec::new();
+    let mut entries = Vec::new();
     let mut hidden_by_folding = 0;
 
     for (path, old) in &before_profile {
+        let owned_segs = || path.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
         match after_profile.get(path) {
-            Some(new) => compare_path(&path.join(PATH_SEP), old, new, options, &mut changes),
+            Some(new) => {
+                let mut local = Vec::new();
+                compare_path(&path.join(PATH_SEP), old, new, options, &mut local);
+                for change in local {
+                    entries.push((change, owned_segs()));
+                }
+            }
             None => match one_sided(path, &after_profile) {
-                OneSided::Report => changes.push(Change::Removed(PathChange {
-                    path: path.join(PATH_SEP),
-                    calls: old.calls,
-                })),
+                OneSided::Report => entries.push((
+                    Change::Removed(PathChange {
+                        path: path.join(PATH_SEP),
+                        calls: old.calls,
+                    }),
+                    owned_segs(),
+                )),
                 OneSided::HiddenByFolding => hidden_by_folding += 1,
                 OneSided::UnderChangedParent => {}
             },
@@ -253,23 +281,18 @@ pub fn diff_traces(
             continue;
         }
         match one_sided(path, &before_profile) {
-            OneSided::Report => changes.push(Change::Added(PathChange {
-                path: path.join(PATH_SEP),
-                calls: new.calls,
-            })),
+            OneSided::Report => entries.push((
+                Change::Added(PathChange {
+                    path: path.join(PATH_SEP),
+                    calls: new.calls,
+                }),
+                path.iter().map(|s| (*s).to_owned()).collect(),
+            )),
             OneSided::HiddenByFolding => hidden_by_folding += 1,
             OneSided::UnderChangedParent => {}
         }
     }
-    changes.sort_by(|a, b| a.rank().cmp(&b.rank()).then_with(|| a.path().cmp(b.path())));
-
-    TraceDiff {
-        before_traces: before.len(),
-        after_traces: after.len(),
-        first_divergence: first_divergence(before, after),
-        changes,
-        hidden_by_folding,
-    }
+    (entries, hidden_by_folding)
 }
 
 fn compare_path(
@@ -341,8 +364,134 @@ fn one_sided(path: &[&str], other: &Profile<'_>) -> OneSided {
     OneSided::Report
 }
 
+/// Structured path segments resolved for viewer highlighting without changing
+/// the serialized string paths in [`TraceDiff`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ResolvedDiffPaths {
+    pub divergence_segments: Option<Vec<String>>,
+    pub change_segments: Vec<Option<Vec<String>>>,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum ChangeKey {
+    Errors {
+        path: String,
+        before: u64,
+        after: u64,
+        new_sites: Vec<String>,
+        gone_sites: Vec<String>,
+    },
+    Added {
+        path: String,
+        calls: u64,
+    },
+    Removed {
+        path: String,
+        calls: u64,
+    },
+    Calls {
+        path: String,
+        before: u64,
+        after: u64,
+    },
+    Duration {
+        path: String,
+        before_mean_us: u64,
+        after_mean_us: u64,
+    },
+}
+
+impl ChangeKey {
+    fn from_change(change: &Change) -> Self {
+        match change {
+            Change::Errors(e) => Self::Errors {
+                path: e.path.clone(),
+                before: e.before,
+                after: e.after,
+                new_sites: e.new_sites.clone(),
+                gone_sites: e.gone_sites.clone(),
+            },
+            Change::Added(p) => Self::Added {
+                path: p.path.clone(),
+                calls: p.calls,
+            },
+            Change::Removed(p) => Self::Removed {
+                path: p.path.clone(),
+                calls: p.calls,
+            },
+            Change::Calls(c) => Self::Calls {
+                path: c.path.clone(),
+                before: c.before,
+                after: c.after,
+            },
+            Change::Duration(d) => Self::Duration {
+                path: d.path.clone(),
+                before_mean_us: d.before_mean_us,
+                after_mean_us: d.after_mean_us,
+            },
+        }
+    }
+}
+
+/// Resolve structured path segment lists for `diff` against `before` and `after`
+/// using the same `diff_entries` logic (including `one_sided` suppression), with
+/// `VecDeque::pop_front` consumption in O((P + C) log P) time and exact 1-to-1
+/// mapping even when distinct paths share joined names and change statistics.
+pub(crate) fn resolve_diff_paths(
+    before: &[TraceRecord],
+    after: &[TraceRecord],
+    diff: &TraceDiff,
+) -> ResolvedDiffPaths {
+    let divergence_segments = diff.first_divergence.as_ref().and_then(|expected| {
+        first_divergence_with_segments(before, after)
+            .filter(|(found, _)| found == expected)
+            .map(|(_, segs)| segs)
+    });
+
+    // Generate the complete ordered superset of reportable changes across all
+    // possible DiffOptions (min_delta_us = 0, min_ratio = 1.0) via the exact
+    // same BTreeMap traversal + `one_sided` rules as `diff_traces`.
+    let (entries, _) = diff_entries(
+        before,
+        after,
+        DiffOptions {
+            min_delta_us: 0,
+            min_ratio: 1.0,
+        },
+    );
+    let mut queues: BTreeMap<ChangeKey, VecDeque<Vec<String>>> = BTreeMap::new();
+    for (change, segs) in entries {
+        queues
+            .entry(ChangeKey::from_change(&change))
+            .or_default()
+            .push_back(segs);
+    }
+
+    let change_segments = diff
+        .changes
+        .iter()
+        .map(|change| {
+            queues
+                .get_mut(&ChangeKey::from_change(change))
+                .and_then(VecDeque::pop_front)
+        })
+        .collect();
+
+    ResolvedDiffPaths {
+        divergence_segments,
+        change_segments,
+    }
+}
+
 /// Walk the first root that both sides share, in `before` order.
 fn first_divergence(before: &[TraceRecord], after: &[TraceRecord]) -> Option<Divergence> {
+    first_divergence_with_segments(before, after).map(|(div, _)| div)
+}
+
+fn first_divergence_with_segments(
+    before: &[TraceRecord],
+    after: &[TraceRecord],
+) -> Option<(Divergence, Vec<String>)> {
     let pair = before.iter().find_map(|old| {
         after
             .iter()
@@ -350,14 +499,20 @@ fn first_divergence(before: &[TraceRecord], after: &[TraceRecord]) -> Option<Div
             .map(|new| (&old.root, &new.root))
     });
     match pair {
-        Some((old, new)) => diverge_children(old, new, &old.name),
+        Some((old, new)) => {
+            let mut segs = vec![old.name.clone()];
+            diverge_children(old, new, &mut segs)
+        }
         None => match (before.first(), after.first()) {
             (None, None) => None,
-            (old, new) => Some(Divergence {
-                path: String::new(),
-                before: old.map(|r| r.root.name.clone()),
-                after: new.map(|r| r.root.name.clone()),
-            }),
+            (old, new) => Some((
+                Divergence {
+                    path: String::new(),
+                    before: old.map(|r| r.root.name.clone()),
+                    after: new.map(|r| r.root.name.clone()),
+                },
+                Vec::new(),
+            )),
         },
     }
 }
@@ -377,28 +532,41 @@ fn slot_key(child: &Child) -> (&str, u64, bool) {
     (child.name(), child.calls(), child.has_error())
 }
 
-fn diverge_children(old: &SpanNode, new: &SpanNode, path: &str) -> Option<Divergence> {
+fn diverge_children(
+    old: &SpanNode,
+    new: &SpanNode,
+    segs: &mut Vec<String>,
+) -> Option<(Divergence, Vec<String>)> {
     if old.error_count() != new.error_count() {
-        return Some(Divergence {
-            path: path.to_owned(),
-            before: Some(format!("{} error(s)", old.error_count())),
-            after: Some(format!("{} error(s)", new.error_count())),
-        });
+        return Some((
+            Divergence {
+                path: segs.join(PATH_SEP),
+                before: Some(format!("{} error(s)", old.error_count())),
+                after: Some(format!("{} error(s)", new.error_count())),
+            },
+            segs.clone(),
+        ));
     }
     let len = old.children.len().max(new.children.len());
     for index in 0..len {
         let (a, b) = (old.children.get(index), new.children.get(index));
         let same_slot = matches!((a, b), (Some(a), Some(b)) if slot_key(a) == slot_key(b));
         if !same_slot {
-            return Some(Divergence {
-                path: path.to_owned(),
-                before: a.map(describe),
-                after: b.map(describe),
-            });
+            return Some((
+                Divergence {
+                    path: segs.join(PATH_SEP),
+                    before: a.map(describe),
+                    after: b.map(describe),
+                },
+                segs.clone(),
+            ));
         }
         if let (Some(Child::Span(a)), Some(Child::Span(b))) = (a, b) {
-            if let Some(found) = diverge_children(a, b, &format!("{path}{PATH_SEP}{}", a.name)) {
-                return Some(found);
+            segs.push(a.name.clone());
+            let found = diverge_children(a, b, segs);
+            segs.pop();
+            if found.is_some() {
+                return found;
             }
         }
     }

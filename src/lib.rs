@@ -19,8 +19,8 @@
 //! captured after it, and reports the first divergence, error changes, new or
 //! removed call paths, call counts, and per-call duration changes.
 //!
-//! The `show`/`diff` reporting CLI lives in [`cli`], and is also available as
-//! a `spanshot` binary under the `cli` feature.
+//! The `show`/`diff`/`view` reporting CLI lives in [`cli`], and is also
+//! available as a `spanshot` binary under the `cli` feature.
 //!
 //! # Recording
 //!
@@ -95,8 +95,12 @@ pub mod fold;
 pub mod layer;
 pub mod model;
 pub mod render;
+pub mod view;
 
-pub use layer::{try_init_from_env, CompactTreeLayer, EnvKeys, TraceConfig, DEFAULT_ENV_PREFIX};
+pub use layer::{
+    try_init_for_tests, try_init_from_env, CompactTreeLayer, EnvKeys, TraceConfig,
+    DEFAULT_ENV_PREFIX,
+};
 
 /// Compiles the README's Rust examples as doctests.
 #[cfg(doctest)]

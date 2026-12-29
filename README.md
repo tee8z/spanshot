@@ -100,6 +100,15 @@ let recording: bool = spanshot::try_init_from_env("MY_APP_TRACE")?;
 # }
 ```
 
+For `cargo test` binaries, use `spanshot::try_init_for_tests("MY_APP_TRACE")` (idempotent across tests; no-op when unset). When enabled, it chains a lock-free panic hook that bumps a per-thread panic epoch without dispatching tracing events, and `CompactTreeLayer::on_exit` records one shape-only `ERROR` mark (`panic@file:line`) on the innermost unwinding span without copying assertion payloads:
+
+```rust,no_run
+# fn main() -> anyhow::Result<()> {
+let _recording: bool = spanshot::try_init_for_tests("MY_APP_TRACE")?;
+# Ok(())
+# }
+```
+
 You can also build a config in code instead of from the environment:
 
 ```rust
@@ -157,9 +166,11 @@ spanshot show before.jsonl --errors
 spanshot show before.jsonl --root 3 --json
 spanshot diff before.jsonl after.jsonl
 spanshot diff before.jsonl after.jsonl --min-delta-ms 5 --json
+spanshot view before.jsonl after.jsonl
+spanshot view before.jsonl after.jsonl --output diff.html
 ```
 
-`show` takes `--root N` to pick one trace, `--errors` to keep only traces containing an error, `--limit N`, and `--json`. `diff` takes `--max N` for the change limit, `--min-delta-ms N` for the duration threshold, and `--json`.
+`show` takes `--root N` to pick one trace, `--errors` to keep only traces containing an error, `--limit N`, and `--json`. `diff` takes `--max N` for the change limit, `--min-delta-ms N` for the duration threshold, and `--json`. `view` opens a self-contained HTML viewer for one trace or a before/after diff, either served locally on `127.0.0.1` (`--port N`) or written to an owner-only offline file (`--output FILE.html`).
 
 Record both runs with the same settings. A different slow threshold can move the first divergence. When one run folded a path that the other kept, the diff counts it as hidden rather than reporting it as added or removed; lower the slow threshold to expand it.
 
