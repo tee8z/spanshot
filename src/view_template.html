@@ -1,0 +1,907 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
+<title>__SPANSHOT_TITLE__</title>
+<style>
+:root {
+  --bg: #0f1115;
+  --bg-elev: #161922;
+  --bg-hover: #1e2330;
+  --bg-active: #252c3d;
+  --border: #272d3d;
+  --fg: #e6ebf5;
+  --fg-muted: #939eb4;
+  --fg-dim: #68738a;
+  --accent: #5fa8ff;
+  --red: #f87171;
+  --red-bg: rgba(248, 113, 113, 0.12);
+  --green: #4ade80;
+  --green-bg: rgba(74, 222, 128, 0.12);
+  --amber: #fbbf24;
+  --amber-bg: rgba(251, 191, 36, 0.12);
+  --bar: rgba(95, 168, 255, 0.25);
+  --bar-err: rgba(248, 113, 113, 0.35);
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --bg: #f7f8fa;
+    --bg-elev: #ffffff;
+    --bg-hover: #f0f3f8;
+    --bg-active: #e4ebf7;
+    --border: #d9e0ec;
+    --fg: #182030;
+    --fg-muted: #52607a;
+    --fg-dim: #7b88a1;
+    --accent: #1d64d8;
+    --red: #c81e1e;
+    --red-bg: rgba(200, 30, 30, 0.08);
+    --green: #15803d;
+    --green-bg: rgba(21, 128, 61, 0.09);
+    --amber: #b45309;
+    --amber-bg: rgba(180, 83, 9, 0.1);
+    --bar: rgba(29, 100, 216, 0.16);
+    --bar-err: rgba(200, 30, 30, 0.22);
+  }
+}
+:root[data-theme="light"] {
+  --bg: #f7f8fa;
+  --bg-elev: #ffffff;
+  --bg-hover: #f0f3f8;
+  --bg-active: #e4ebf7;
+  --border: #d9e0ec;
+  --fg: #182030;
+  --fg-muted: #52607a;
+  --fg-dim: #7b88a1;
+  --accent: #1d64d8;
+  --red: #c81e1e;
+  --red-bg: rgba(200, 30, 30, 0.08);
+  --green: #15803d;
+  --green-bg: rgba(21, 128, 61, 0.09);
+  --amber: #b45309;
+  --amber-bg: rgba(180, 83, 9, 0.1);
+  --bar: rgba(29, 100, 216, 0.16);
+  --bar-err: rgba(200, 30, 30, 0.22);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--sans);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  background: var(--bg-elev);
+  border-bottom: 1px solid var(--border);
+}
+.brand {
+  font-family: var(--mono);
+  font-weight: 700;
+  font-size: 14px;
+  letter-spacing: -0.02em;
+}
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+.pill.err { color: var(--red); border-color: var(--red); background: var(--red-bg); }
+.pill.ok { color: var(--green); border-color: var(--green); background: var(--green-bg); }
+.pill.warn { color: var(--amber); border-color: var(--amber); background: var(--amber-bg); }
+.spacer { flex: 1; }
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+input[type="search"] {
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 9px;
+  font-family: var(--mono);
+  font-size: 12px;
+  min-width: 190px;
+}
+button {
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 9px;
+  font-size: 12px;
+  cursor: pointer;
+}
+button:hover { background: var(--bg-hover); }
+button.active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--bg-active);
+}
+main {
+  max-width: 1520px;
+  margin: 0 auto;
+  padding: 14px 16px 90px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.card {
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  font-weight: 600;
+  font-size: 12px;
+}
+.card-body { padding: 10px 12px; }
+.divergence {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--amber);
+  background: var(--amber-bg);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.changes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.change-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.change-row:hover { background: var(--bg-hover); }
+.change-row.selected { border-color: var(--accent); background: var(--bg-active); }
+.change-row.good { color: var(--green); }
+.change-row.bad { color: var(--red); }
+.change-row.neutral { color: var(--amber); }
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.grid.single { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 960px) {
+  .grid { grid-template-columns: minmax(0, 1fr); }
+}
+.root-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.tree {
+  padding: 8px 10px;
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow-x: auto;
+}
+.node-row {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.node-row:hover { background: var(--bg-hover); }
+.node-row.selected { background: var(--bg-active); outline: 1px solid var(--accent); }
+.node-row.match { outline: 1px solid var(--amber); background: var(--amber-bg); }
+.node-row.err { background: var(--red-bg); }
+.dur-bar {
+  position: absolute;
+  left: 0;
+  top: 1px;
+  bottom: 1px;
+  background: var(--bar);
+  border-radius: 3px;
+  pointer-events: none;
+}
+.node-row.err .dur-bar { background: var(--bar-err); }
+.node-content { position: relative; display: flex; align-items: baseline; gap: 6px; z-index: 1; }
+.twisty {
+  display: inline-block;
+  width: 12px;
+  color: var(--fg-dim);
+  user-select: none;
+}
+.span-name { font-weight: 600; color: var(--fg); }
+.folded-name { color: var(--fg-muted); }
+.dur { color: var(--accent); font-size: 11px; }
+.meta { color: var(--fg-dim); font-size: 11px; }
+.field-chip {
+  color: var(--fg-muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0 4px;
+  font-size: 11px;
+}
+.mark-line {
+  padding: 2px 6px 2px 24px;
+  font-size: 11px;
+  color: var(--red);
+}
+.mark-line.warn { color: var(--amber); }
+.children { margin-left: 16px; border-left: 1px dashed var(--border); padding-left: 4px; }
+.inspector {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  background: var(--bg-elev);
+  border-top: 1px solid var(--border);
+  padding: 10px 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.inspector.hidden { display: none; }
+.inspector-path { font-weight: 600; color: var(--fg); word-break: break-all; }
+.inspector-meta { color: var(--fg-muted); }
+.empty { color: var(--fg-dim); padding: 14px; font-family: var(--mono); }
+</style>
+</head>
+<body>
+<header class="topbar" id="topbar"></header>
+<main id="app"></main>
+<aside class="inspector hidden" id="inspector"></aside>
+<script id="spanshot-data" type="application/json">__SPANSHOT_DATA__</script>
+<script>
+(() => {
+  "use strict";
+  const dataEl = document.getElementById("spanshot-data");
+  const payload = JSON.parse(dataEl.textContent || "{}");
+  const topbar = document.getElementById("topbar");
+  const app = document.getElementById("app");
+  const inspector = document.getElementById("inspector");
+
+  const state = {
+    query: "",
+    filter: "all",
+    selectedNodeId: null,
+    selectedChangeIdx: null,
+    selectedDiffKeys: null,
+    selectedItem: null,
+    selectedRootIdx: 0,
+    expandMode: "auto",
+    theme: null,
+  };
+
+  function el(tag, attrs, ...children) {
+    const node = document.createElement(tag);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        if (v == null || v === false) continue;
+        if (k === "class") node.className = v;
+        else if (k === "style") node.setAttribute("style", v);
+        else if (k.startsWith("on") && typeof v === "function") node.addEventListener(k.slice(2), v);
+        else node.setAttribute(k, String(v));
+      }
+    }
+    for (const child of children) {
+      if (child == null || child === false) continue;
+      if (typeof child === "string" || typeof child === "number") {
+        node.appendChild(document.createTextNode(String(child)));
+      } else {
+        node.appendChild(child);
+      }
+    }
+    return node;
+  }
+
+  function fmtUs(us) {
+    if (us < 1000) return us + "us";
+    if (us < 1000000) return (us / 1000).toFixed(1) + "ms";
+    return (us / 1000000).toFixed(2) + "s";
+  }
+
+  function hasErrorSpan(span) {
+    if ((span.marks || []).some((m) => m.level === "error")) return true;
+    return (span.children || []).some((c) =>
+      c.kind === "span" ? hasErrorSpan(c) : (c.errors || 0) > 0
+    );
+  }
+
+  function countErrorsTraces(traces) {
+    let n = 0;
+    for (const r of traces || []) {
+      if (r && r.root && hasErrorSpan(r.root)) n += 1;
+    }
+    return n;
+  }
+
+  function changeLine(c) {
+    switch (c.kind) {
+      case "errors": {
+        const sign = c.after > c.before ? "+" : c.after < c.before ? "-" : "~";
+        let s = `${sign} error  ${c.path}: ${c.before} -> ${c.after}`;
+        if (c.new_sites && c.new_sites.length) s += ` new at ${c.new_sites.join(", ")}`;
+        if (c.gone_sites && c.gone_sites.length) s += ` gone from ${c.gone_sites.join(", ")}`;
+        return s;
+      }
+      case "added":
+        return `+ path   ${c.path} (x${c.calls})`;
+      case "removed":
+        return `- path   ${c.path} (x${c.calls})`;
+      case "calls":
+        return `~ calls  ${c.path}: ${c.before} -> ${c.after}`;
+      case "duration": {
+        const word = c.after_mean_us > c.before_mean_us ? "slower" : c.after_mean_us < c.before_mean_us ? "faster" : "unchanged";
+        return `~ ${word} ${c.path}: ${fmtUs(c.before_mean_us)} -> ${fmtUs(c.after_mean_us)} per call`;
+      }
+      default:
+        return c.path || "";
+    }
+  }
+
+  function changeTone(c) {
+    if (c.kind === "errors") {
+      if (c.after < c.before) return "good";
+      if (c.after > c.before) return "bad";
+      return "neutral";
+    }
+    if (c.kind === "duration") {
+      return c.after_mean_us < c.before_mean_us ? "good" : "neutral";
+    }
+    return "neutral";
+  }
+
+  function segKey(segments) {
+    return JSON.stringify(segments);
+  }
+
+  function changedPathKeys() {
+    const set = new Set();
+    if (payload.mode === "diff" && payload.diff) {
+      if (Array.isArray(payload.divergence_segments) && payload.divergence_segments.length > 0) {
+        set.add(segKey(payload.divergence_segments));
+      }
+      for (const segs of payload.change_segments || []) {
+        if (Array.isArray(segs) && segs.length > 0) {
+          set.add(segKey(segs));
+        }
+      }
+    }
+    return set;
+  }
+
+  function syncSelectionClasses() {
+    for (const row of app.querySelectorAll(".node-row")) {
+      const id = row.getAttribute("data-node-id");
+      const pk = row.getAttribute("data-path-key");
+      const selected =
+        (state.selectedNodeId !== null && id === state.selectedNodeId) ||
+        (state.selectedNodeId === null && state.selectedDiffKeys !== null && state.selectedDiffKeys.has(pk));
+      const changed = row.getAttribute("data-changed") === "1";
+      row.classList.toggle("selected", Boolean(selected));
+      row.classList.toggle("match", !selected && changed);
+    }
+    for (const btn of app.querySelectorAll(".change-row")) {
+      const idx = Number(btn.getAttribute("data-change-idx"));
+      btn.classList.toggle("selected", state.selectedChangeIdx === idx);
+    }
+  }
+
+  function matchesQuery(span, q) {
+    if (!q) return true;
+    const hay = [
+      span.name || "",
+      span.target || "",
+      span.at || "",
+      ...(span.marks || []).map((m) => `${m.at} ${m.target} ${m.message || ""}`),
+      ...Object.entries(span.fields || {}).map(([k, v]) => `${k}=${v}`),
+    ].join(" ").toLowerCase();
+    return hay.includes(q);
+  }
+
+  function subtreeMatches(child, parentSegments, q, changedKeys) {
+    const isSpan = child.kind !== "folded";
+    const segments = [...parentSegments, child.name];
+    const key = segKey(segments);
+    const selfErr = isSpan ? hasErrorSpan(child) : (child.errors || 0) > 0;
+    const selfChanged = changedKeys.has(key);
+    if (state.filter === "errors" && !selfErr) return false;
+    if (state.filter === "changed" && !selfChanged) {
+      if (!isSpan) return false;
+      return (child.children || []).some((ch) => subtreeMatches(ch, segments, q, changedKeys));
+    }
+    if (!q) return true;
+    if (matchesQuery(child, q)) return true;
+    if (!isSpan) return false;
+    return (child.children || []).some((ch) => subtreeMatches(ch, segments, q, changedKeys));
+  }
+
+  function buildAgentPrompt(item) {
+    const lines = ["Investigate this runtime span captured by spanshot:"];
+    if (item.side) lines.push(`- Side: ${item.side}`);
+    lines.push(`- Path: \`${item.path}\``);
+    if (item.target) lines.push(`- Target: \`${item.target}\``);
+    if (item.at) lines.push(`- Callsite: \`${item.at}\``);
+    if (item.durUs != null) lines.push(`- Duration: ${fmtUs(item.durUs)}`);
+    if (item.count != null) lines.push(`- Calls (folded): x${item.count} (total ${fmtUs(item.totalUs || 0)}, max ${fmtUs(item.maxUs || 0)})`);
+    if (item.marks && item.marks.length) {
+      for (const m of item.marks) {
+        lines.push(`- Mark: ${m.level.toUpperCase()} at \`${m.at}\` (${m.target})${m.message ? ": " + m.message : ""}`);
+      }
+    }
+    if (item.changeLine) lines.push(`- Diff: \`${item.changeLine}\``);
+    if (payload.mode === "diff" && payload.diff && payload.diff.first_divergence) {
+      const d = payload.diff.first_divergence;
+      lines.push(`- First divergence under \`${d.path || "(roots)"}\`: before ${d.before || "(nothing)"}, after ${d.after || "(nothing)"}`);
+    }
+    return lines.join("\n");
+  }
+
+  function renderInspector() {
+    inspector.replaceChildren();
+    if (!state.selectedItem) {
+      inspector.classList.add("hidden");
+      return;
+    }
+    inspector.classList.remove("hidden");
+    const item = state.selectedItem;
+    const copyBtn = el("button", {
+      onclick: async () => {
+        const text = buildAgentPrompt(item);
+        try {
+          await navigator.clipboard.writeText(text);
+          copyBtn.textContent = "Copied prompt";
+        } catch {
+          copyBtn.textContent = "Clipboard blocked";
+        }
+        setTimeout(() => { copyBtn.textContent = "Copy agent prompt"; }, 1800);
+      },
+    }, "Copy agent prompt");
+    const clearBtn = el("button", {
+      onclick: () => {
+        state.selectedItem = null;
+        state.selectedNodeId = null;
+        state.selectedChangeIdx = null;
+        state.selectedDiffKeys = null;
+        syncSelectionClasses();
+        renderInspector();
+      },
+    }, "Close");
+    const metaParts = [];
+    if (item.side) metaParts.push(item.side);
+    if (item.at) metaParts.push("@" + item.at);
+    if (item.durUs != null) metaParts.push(fmtUs(item.durUs));
+    if (item.count != null) metaParts.push("x" + item.count);
+    if (item.target) metaParts.push(item.target);
+    inspector.append(
+      el("span", { class: "inspector-path" }, item.path),
+      el("span", { class: "inspector-meta" }, metaParts.join(" · ")),
+      el("span", { class: "spacer" }),
+      copyBtn,
+      clearBtn
+    );
+  }
+
+  function renderSpanNode(span, parentSegments, nodeId, rootDurUs, side, changedKeys, depth) {
+    const segments = [...parentSegments, span.name];
+    const fullPath = segments.join(" > ");
+    const pathKey = segKey(segments);
+    const q = state.query.trim().toLowerCase();
+    if (!subtreeMatches(span, parentSegments, q, changedKeys)) return null;
+
+    const kids = span.children || [];
+    const hasKids = kids.length > 0;
+    const err = hasErrorSpan(span);
+    const isSelected =
+      state.selectedNodeId === nodeId ||
+      (state.selectedNodeId === null && state.selectedDiffKeys !== null && state.selectedDiffKeys.has(pathKey));
+    const matched = changedKeys.has(pathKey) || (state.selectedDiffKeys !== null && state.selectedDiffKeys.has(pathKey));
+    const defaultOpen =
+      state.expandMode === "all" ||
+      (state.expandMode === "auto" && (depth < 2 || err || matched || Boolean(q)));
+    const container = el("div", { class: "node-wrap" });
+    const childrenBox = el("div", { class: "children" });
+    let open = defaultOpen;
+
+    const twisty = el("span", { class: "twisty" }, hasKids ? (open ? "▾" : "▸") : "·");
+    const pct = rootDurUs > 0 ? Math.min(100, Math.round((span.dur_us / rootDurUs) * 100)) : 0;
+
+    const row = el(
+      "div",
+      {
+        "data-node-id": nodeId,
+        "data-path-key": pathKey,
+        "data-changed": changedKeys.has(pathKey) ? "1" : "0",
+        class: [
+          "node-row",
+          err ? "err" : "",
+          isSelected ? "selected" : matched ? "match" : "",
+        ].filter(Boolean).join(" "),
+        onclick: () => {
+          if (hasKids) {
+            open = !open;
+            twisty.textContent = open ? "▾" : "▸";
+            childrenBox.style.display = open ? "" : "none";
+          }
+          state.selectedNodeId = nodeId;
+          state.selectedChangeIdx = null;
+          state.selectedDiffKeys = null;
+          state.selectedItem = {
+            side,
+            path: fullPath,
+            target: span.target,
+            at: span.at,
+            durUs: span.dur_us,
+            marks: span.marks || [],
+          };
+          syncSelectionClasses();
+          renderInspector();
+        },
+      },
+      el("div", { class: "dur-bar", style: `width:${pct}%` }),
+      el(
+        "div",
+        { class: "node-content" },
+        twisty,
+        el("span", { class: "span-name" }, span.name),
+        el("span", { class: "dur" }, fmtUs(span.dur_us)),
+        ...(Object.entries(span.fields || {}).map(([k, v]) =>
+          el("span", { class: "field-chip" }, `${k}=${v}`)
+        )),
+        span.at ? el("span", { class: "meta" }, "@" + span.at) : null
+      )
+    );
+    container.appendChild(row);
+
+    for (const mark of span.marks || []) {
+      const cls = mark.level === "warn" ? "mark-line warn" : "mark-line";
+      const label = `! ${String(mark.level || "").toUpperCase()} ${mark.at} (${mark.target})${mark.message ? ": " + mark.message : ""}`;
+      container.appendChild(el("div", { class: cls }, label));
+    }
+
+    if (hasKids) {
+      childrenBox.style.display = open ? "" : "none";
+      kids.forEach((child, childIdx) => {
+        const childId = `${nodeId}/${childIdx}`;
+        if (child.kind === "folded") {
+          const fSegments = [...segments, child.name];
+          const fPath = fSegments.join(" > ");
+          const fKey = segKey(fSegments);
+          if (!subtreeMatches(child, segments, q, changedKeys)) return;
+          const fErr = (child.errors || 0) > 0;
+          const fSel =
+            state.selectedNodeId === childId ||
+            (state.selectedNodeId === null && state.selectedDiffKeys !== null && state.selectedDiffKeys.has(fKey));
+          const fMatch = changedKeys.has(fKey) || (state.selectedDiffKeys !== null && state.selectedDiffKeys.has(fKey));
+          const fPct = rootDurUs > 0 ? Math.min(100, Math.round((child.total_us / rootDurUs) * 100)) : 0;
+          const fRow = el(
+            "div",
+            {
+              "data-node-id": childId,
+              "data-path-key": fKey,
+              "data-changed": changedKeys.has(fKey) ? "1" : "0",
+              class: [
+                "node-row",
+                fErr ? "err" : "",
+                fSel ? "selected" : fMatch ? "match" : "",
+              ].filter(Boolean).join(" "),
+              onclick: () => {
+                state.selectedNodeId = childId;
+                state.selectedChangeIdx = null;
+                state.selectedDiffKeys = null;
+                state.selectedItem = {
+                  side,
+                  path: fPath,
+                  target: child.target,
+                  count: child.count,
+                  totalUs: child.total_us,
+                  maxUs: child.max_us,
+                };
+                syncSelectionClasses();
+                renderInspector();
+              },
+            },
+            el("div", { class: "dur-bar", style: `width:${fPct}%` }),
+            el(
+              "div",
+              { class: "node-content" },
+              el("span", { class: "twisty" }, "·"),
+              el("span", { class: "folded-name" }, `${child.name} ×${child.count}`),
+              el("span", { class: "dur" }, `total ${fmtUs(child.total_us)}`),
+              el("span", { class: "meta" }, `max ${fmtUs(child.max_us)}`),
+              fErr ? el("span", { class: "pill err" }, `! ${child.errors} err`) : null
+            )
+          );
+          childrenBox.appendChild(fRow);
+        } else {
+          const childEl = renderSpanNode(child, segments, childId, rootDurUs, side, changedKeys, depth + 1);
+          if (childEl) childrenBox.appendChild(childEl);
+        }
+      });
+      if (childrenBox.childNodes.length > 0) container.appendChild(childrenBox);
+    }
+    return container;
+  }
+
+  function renderTraceColumn(label, traces, side, changedKeys) {
+    const errCount = countErrorsTraces(traces);
+    const card = el(
+      "section",
+      { class: "card" },
+      el(
+        "div",
+        { class: "card-header" },
+        el("span", null, label),
+        el(
+          "span",
+          { class: errCount > 0 ? "pill err" : "pill" },
+          `${(traces || []).length} root(s)` + (errCount > 0 ? ` · ${errCount} with error` : "")
+        )
+      )
+    );
+    const treeBox = el("div", { class: "tree" });
+    if (!traces || traces.length === 0) {
+      treeBox.appendChild(el("div", { class: "empty" }, "No traces recorded."));
+      card.appendChild(treeBox);
+      return card;
+    }
+
+    const entries = payload.mode === "single" && traces.length > 1
+      ? [[state.selectedRootIdx, traces[state.selectedRootIdx] || traces[0]]]
+      : traces.map((rec, idx) => [idx, rec]);
+    if (payload.mode === "single" && traces.length > 1) {
+      const strip = el("div", { class: "root-list" });
+      traces.forEach((rec, idx) => {
+        const rErr = hasErrorSpan(rec.root);
+        strip.appendChild(
+          el(
+            "button",
+            {
+              class: idx === state.selectedRootIdx ? "active" : "",
+              onclick: () => {
+                state.selectedRootIdx = idx;
+                state.selectedNodeId = null;
+                state.selectedChangeIdx = null;
+                state.selectedDiffKeys = null;
+                state.selectedItem = null;
+                render();
+              },
+            },
+            `#${idx + 1} ${rec.root.name} (${fmtUs(rec.root.dur_us)})${rErr ? " !" : ""}`
+          )
+        );
+      });
+      card.appendChild(strip);
+    }
+
+    let rendered = 0;
+    for (const [rootIdx, rec] of entries) {
+      const nodeEl = renderSpanNode(rec.root, [], `${side}:${rootIdx}`, rec.root.dur_us, side, changedKeys, 0);
+      if (nodeEl) {
+        treeBox.appendChild(nodeEl);
+        rendered += 1;
+      }
+    }
+    if (rendered === 0) {
+      treeBox.appendChild(el("div", { class: "empty" }, "No spans match the current filter."));
+    }
+    card.appendChild(treeBox);
+    return card;
+  }
+
+  function renderTopbar() {
+    topbar.replaceChildren();
+    const isDiff = payload.mode === "diff";
+    const errCount = isDiff
+      ? countErrorsTraces(payload.before) + countErrorsTraces(payload.after)
+      : countErrorsTraces(payload.traces);
+    const search = el("input", {
+      type: "search",
+      placeholder: "Filter spans, callsites… (/)",
+      value: state.query,
+      oninput: (e) => {
+        state.query = e.target.value;
+        renderBody();
+      },
+    });
+    const filters = [
+      ["all", "All"],
+      ["errors", "Errors"],
+      ...(isDiff ? [["changed", "Changed"]] : []),
+    ];
+    topbar.append(
+      el("span", { class: "brand" }, "spanshot"),
+      el("span", { class: "pill" }, isDiff ? "DIFF" : "TRACE"),
+      el("span", { class: "meta" }, payload.title || ""),
+      errCount > 0 ? el("span", { class: "pill err" }, `${errCount} errored root(s)`) : el("span", { class: "pill ok" }, "0 errors"),
+      el("span", { class: "spacer" }),
+      el(
+        "div",
+        { class: "controls" },
+        search,
+        ...filters.map(([id, lbl]) =>
+          el(
+            "button",
+            {
+              class: state.filter === id ? "active" : "",
+              onclick: () => {
+                state.filter = id;
+                render();
+              },
+            },
+            lbl
+          )
+        ),
+        el(
+          "button",
+          {
+            onclick: () => {
+              state.expandMode = state.expandMode === "all" ? "collapsed" : "all";
+              render();
+            },
+          },
+          state.expandMode === "all" ? "Collapse" : "Expand all"
+        ),
+        el(
+          "button",
+          {
+            onclick: () => {
+              state.theme = state.theme === "light" ? "dark" : "light";
+              document.documentElement.setAttribute("data-theme", state.theme);
+            },
+          },
+          "Theme"
+        )
+      )
+    );
+  }
+
+  function renderBody() {
+    app.replaceChildren();
+    const changedKeys = changedPathKeys();
+
+    if (payload.mode === "diff" && payload.diff) {
+      const diff = payload.diff;
+      const summary = el("section", { class: "card" });
+      summary.appendChild(
+        el(
+          "div",
+          { class: "card-header" },
+          el("span", null, `Runtime diff · before ${diff.before_traces} trace(s) -> after ${diff.after_traces} trace(s)`),
+          el("span", { class: "pill" }, `${(diff.changes || []).length} change(s)`)
+        )
+      );
+      if (diff.first_divergence) {
+        const d = diff.first_divergence;
+        const at = d.path || "(roots)";
+        summary.appendChild(
+          el(
+            "div",
+            { class: "divergence" },
+            el("strong", null, "First divergence"),
+            el("span", null, `under ${at}: before ${d.before || "(nothing)"} -> after ${d.after || "(nothing)"}`)
+          )
+        );
+      }
+      const body = el("div", { class: "card-body" });
+      if (!diff.changes || diff.changes.length === 0) {
+        const emptyText = diff.first_divergence
+          ? "Tree order diverged above, with no aggregate error, path, call-count, or duration changes."
+          : "No differences.";
+        body.appendChild(el("div", { class: "meta" }, emptyText));
+      } else {
+        const list = el("div", { class: "changes-list" });
+        diff.changes.forEach((c, idx) => {
+          const line = changeLine(c);
+          const segs = payload.change_segments && payload.change_segments[idx];
+          const keys = Array.isArray(segs) && segs.length > 0 ? new Set([segKey(segs)]) : new Set();
+          list.appendChild(
+            el(
+              "button",
+              {
+                "data-change-idx": idx,
+                class: `change-row ${changeTone(c)}${state.selectedChangeIdx === idx ? " selected" : ""}`,
+                onclick: () => {
+                  state.selectedNodeId = null;
+                  state.selectedChangeIdx = idx;
+                  state.selectedDiffKeys = keys;
+                  state.selectedItem = { path: c.path, changeLine: line };
+                  renderBody();
+                  renderInspector();
+                },
+              },
+              line
+            )
+          );
+        });
+        body.appendChild(list);
+      }
+      if (diff.hidden_by_folding > 0) {
+        body.appendChild(
+          el("div", { class: "meta", style: "margin-top:8px" }, `${diff.hidden_by_folding} path(s) hidden by folding in one run; lower SLOW_MS to expand.`)
+        );
+      }
+      summary.appendChild(body);
+      app.appendChild(summary);
+
+      const grid = el("div", { class: "grid" });
+      grid.append(
+        renderTraceColumn(payload.before_label || "Before", payload.before, "before", changedKeys),
+        renderTraceColumn(payload.after_label || "After", payload.after, "after", changedKeys)
+      );
+      app.appendChild(grid);
+    } else {
+      const grid = el("div", { class: "grid single" });
+      grid.appendChild(renderTraceColumn(payload.label || "Trace", payload.traces, "trace", changedKeys));
+      app.appendChild(grid);
+    }
+    renderInspector();
+  }
+
+  function render() {
+    renderTopbar();
+    renderBody();
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "/" && document.activeElement && document.activeElement.tagName !== "INPUT") {
+      e.preventDefault();
+      const input = topbar.querySelector('input[type="search"]');
+      if (input) input.focus();
+    }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

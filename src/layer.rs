@@ -1,5 +1,6 @@
 //! `tracing-subscriber` layer that writes folded span trees as JSON lines.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
 use std::fs::OpenOptions;
@@ -141,6 +142,7 @@ type Sink = Arc<Mutex<Box<dyn Write + Send>>>;
 pub struct CompactTreeLayer {
     sink: Sink,
     config: TraceConfig,
+    mark_panics: bool,
 }
 
 impl CompactTreeLayer {
@@ -148,7 +150,17 @@ impl CompactTreeLayer {
         Self {
             sink: Arc::new(Mutex::new(Box::new(writer))),
             config,
+            mark_panics: false,
         }
+    }
+
+    /// Mark the innermost span exited during a panic unwind with an `ERROR`
+    /// mark (without copying panic payloads). Private to `try_init_for_tests`
+    /// which pairs it with the per-thread panic-epoch hook.
+    #[must_use]
+    pub(crate) fn with_panic_marks(mut self, enabled: bool) -> Self {
+        self.mark_panics = enabled;
+        self
     }
 
     /// Append to `path`, creating it owner-only (`0600` on Unix) if needed.
@@ -198,6 +210,65 @@ pub fn try_init_from_env(prefix: &str) -> Result<bool> {
     Ok(true)
 }
 
+static TEST_TRACE_INSTALLED: Mutex<bool> = Mutex::new(false);
+
+thread_local! {
+    static THREAD_PANIC_EPOCH: Cell<u64> = const { Cell::new(0) };
+    static MARKED_PANIC_EPOCH: Cell<u64> = const { Cell::new(0) };
+}
+
+fn bump_thread_panic_epoch() {
+    THREAD_PANIC_EPOCH.with(|epoch| {
+        let next = epoch.get().wrapping_add(1);
+        epoch.set(if next == 0 { 1 } else { next });
+    });
+}
+
+/// Idempotent test-process initializer for `cargo test` binaries.
+///
+/// - When `<PREFIX>_FILE` is unset or blank, returns `Ok(false)` without
+///   installing a subscriber or changing the panic hook.
+/// - On the first enabled call in a test process, installs [`CompactTreeLayer`]
+///   with panic-unwind marking via [`tracing::subscriber::set_global_default`]
+///   and chains a lock-free panic hook that bumps a per-thread panic epoch so
+///   the innermost unwinding span receives a single shape-only `ERROR` mark
+///   without dispatching tracing events from the panic hook or copying panic
+///   message payloads.
+/// - Later calls in the same process after installation return `Ok(false)`.
+/// - Returns `Err` if another global tracing subscriber was already installed.
+pub fn try_init_for_tests(prefix: &str) -> Result<bool> {
+    use tracing_subscriber::layer::SubscriberExt as _;
+
+    let mut installed = TEST_TRACE_INSTALLED
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    if *installed {
+        return Ok(false);
+    }
+
+    let keys = EnvKeys::with_prefix(prefix);
+    let Some((path, config)) = TraceConfig::from_lookup(&keys, |key| std::env::var(key).ok())?
+    else {
+        return Ok(false);
+    };
+    let layer = CompactTreeLayer::append_to(&path, config)
+        .with_context(|| format!("open {}={}", keys.file, path.display()))?
+        .with_panic_marks(true);
+    let subscriber = tracing_subscriber::registry().with(layer);
+    tracing::subscriber::set_global_default(subscriber).context("install test trace subscriber")?;
+
+    let previous_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        // Never dispatch tracing events or take locks from the panic hook.
+        // Only bump a lock-free thread-local epoch; CompactTreeLayer::on_exit
+        // records one ERROR mark on the innermost unwinding span.
+        bump_thread_panic_epoch();
+        previous_hook(info);
+    }));
+    *installed = true;
+    Ok(true)
+}
+
 struct OpenSpan {
     started: Instant,
     node: NodeBuilder,
@@ -233,12 +304,16 @@ where
 
     fn on_record(&self, id: &Id, values: &Record<'_>, ctx: Context<'_, S>) {
         let Some(span) = ctx.span(id) else { return };
+        // Format any allowlisted fields outside the span extension write lock so
+        // a panicking Debug impl cannot deadlock a panic hook that touches tracing.
+        let mut recorded = BTreeMap::new();
+        values.record(&mut FieldRecorder {
+            config: &self.config,
+            out: &mut recorded,
+        });
         let mut extensions = span.extensions_mut();
         if let Some(open) = extensions.get_mut::<OpenSpan>() {
-            values.record(&mut FieldRecorder {
-                config: &self.config,
-                out: &mut open.node.fields,
-            });
+            open.node.fields.extend(recorded);
         }
     }
 
@@ -262,6 +337,41 @@ where
             at: callsite(metadata).unwrap_or_else(|| metadata.name().to_owned()),
             target: metadata.target().to_owned(),
             message,
+        };
+        let mut extensions = span.extensions_mut();
+        if let Some(open) = extensions.get_mut::<OpenSpan>() {
+            open.node.marks.push(mark);
+        }
+    }
+
+    fn on_exit(&self, id: &Id, ctx: Context<'_, S>) {
+        if !self.mark_panics || !std::thread::panicking() {
+            return;
+        }
+        let epoch = THREAD_PANIC_EPOCH.with(Cell::get);
+        if epoch == 0 {
+            return;
+        }
+        let already_marked = MARKED_PANIC_EPOCH.with(|marked| {
+            if marked.get() == epoch {
+                true
+            } else {
+                marked.set(epoch);
+                false
+            }
+        });
+        if already_marked {
+            return;
+        }
+        let Some(span) = ctx.span(id) else { return };
+        let metadata = span.metadata();
+        let mark = Mark {
+            level: MarkLevel::Error,
+            at: callsite(metadata)
+                .map(|site| format!("panic@{site}"))
+                .unwrap_or_else(|| "panic".to_owned()),
+            target: metadata.target().to_owned(),
+            message: None,
         };
         let mut extensions = span.extensions_mut();
         if let Some(open) = extensions.get_mut::<OpenSpan>() {
@@ -595,5 +705,70 @@ mod tests {
         assert_eq!(records[0].root.name, "root");
         assert_eq!(records[0].root.children.len(), 1);
         assert_eq!(records[0].root.children[0].calls(), 4);
+    }
+
+    #[test]
+    fn panicking_debug_in_record_does_not_deadlock_and_marks_unwinding_span() {
+        struct BoomDebug;
+        impl Debug for BoomDebug {
+            fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                bump_thread_panic_epoch();
+                panic!("debug-payload-should-not-leak");
+            }
+        }
+
+        let buf = SharedBuf::default();
+        let config = never_slow().with_plain_fields(["boom"]);
+        let subscriber = tracing_subscriber::registry()
+            .with(CompactTreeLayer::new(buf.clone(), config).with_panic_marks(true));
+        tracing::subscriber::with_default(subscriber, || {
+            let _ = std::panic::catch_unwind(|| {
+                let span = tracing::info_span!("recording", boom = tracing::field::Empty);
+                let _guard = span.enter();
+                span.record("boom", tracing::field::debug(&BoomDebug));
+            });
+        });
+
+        let bytes = buf.0.lock().unwrap().clone();
+        let raw = String::from_utf8(bytes.clone()).unwrap();
+        assert!(!raw.contains("debug-payload-should-not-leak"), "{raw}");
+        let records = parse_traces(bytes.as_slice()).unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].root.name, "recording");
+        assert_eq!(records[0].root.marks.len(), 1);
+        assert_eq!(records[0].root.marks[0].level, MarkLevel::Error);
+        assert!(records[0].root.marks[0].at.starts_with("panic@"));
+        assert_eq!(records[0].root.marks[0].message, None);
+    }
+
+    #[test]
+    fn panic_marks_only_innermost_unwinding_span_and_handles_multiple_panics() {
+        let buf = SharedBuf::default();
+        let subscriber = tracing_subscriber::registry()
+            .with(CompactTreeLayer::new(buf.clone(), never_slow()).with_panic_marks(true));
+        tracing::subscriber::with_default(subscriber, || {
+            let retained_inner = tracing::info_span!("retained");
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _outer = tracing::info_span!("outer").entered();
+                // Existing unrelated error must not suppress the panic mark.
+                tracing::error!("prior");
+                let _inner_guard = retained_inner.enter();
+                bump_thread_panic_epoch();
+                panic!("first");
+            }));
+            drop(retained_inner);
+        });
+        let records = parse_traces(buf.0.lock().unwrap().as_slice()).unwrap();
+        let outer = records.iter().find(|r| r.root.name == "outer").unwrap();
+        assert_eq!(
+            outer.root.marks.len(),
+            1,
+            "outer should keep only its prior error and not duplicate the panic mark: {:?}",
+            outer.root.marks
+        );
+        assert!(!outer.root.marks[0].at.starts_with("panic@"));
+        let retained = records.iter().find(|r| r.root.name == "retained").unwrap();
+        assert_eq!(retained.root.marks.len(), 1);
+        assert!(retained.root.marks[0].at.starts_with("panic@"));
     }
 }
